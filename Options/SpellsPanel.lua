@@ -335,7 +335,7 @@ function SpellsPanel.Create(parent)
         if grid and not IsKnownForGrid(grid, item) then
             row.right:SetText(L["not known"])
         else
-            row.right:SetText(item.inactive == "dim" and L["fixed"] or L["compact"])
+            row.right:SetText(ns.Schema.IsFixed(item) and L["fixed"] or L["compact"])
         end
     end, function(item)
         selectedUID = item.uid
@@ -504,11 +504,13 @@ function SpellsPanel.Create(parent)
         if grid.source == "cooldown" then
             return {
                 { value = "hide", text = L["Hide when ready (the grid compacts)"] },
+                { value = "keep", text = L["Keep the slot when ready"] },
                 { value = "dim", text = L["Keep the slot, dimmed when ready"] },
             }
         end
         return {
             { value = "hide", text = L["Hide (the grid compacts)"] },
+            { value = "keep", text = L["Keep the slot"] },
             { value = "dim", text = L["Keep the slot, dimmed"] },
         }
     end

@@ -144,6 +144,171 @@ function DB.ReplaceEntries(grid, spellIDs, template)
 end
 
 ------------------------------------------------------------------------------
+-- Profiles (pure). Errors are returned as codes; DB.ErrorText turns them
+-- into messages.
+
+DB.MAX_NAME_LENGTH = 64
+
+-- Returns the trimmed name, or nil, errorCode.
+function DB.NormalizeProfileName(name)
+    if type(name) ~= "string" then
+        return nil, "name_empty"
+    end
+    name = string.match(name, "^%s*(.-)%s*$")
+    if name == "" then
+        return nil, "name_empty"
+    end
+    if #name > DB.MAX_NAME_LENGTH then
+        return nil, "name_long"
+    end
+    return name
+end
+
+-- Returns the saved name matching `name` without regard to case, or nil.
+function DB.FindProfileName(db, name)
+    if type(name) ~= "string" then
+        return nil
+    end
+    if db.profiles[name] then
+        return name
+    end
+    local lower = string.lower(name)
+    for existing in pairs(db.profiles) do
+        if string.lower(existing) == lower then
+            return existing
+        end
+    end
+    return nil
+end
+
+local function CompareNames(a, b)
+    local la, lb = string.lower(a), string.lower(b)
+    if la ~= lb then
+        return la < lb
+    end
+    return a < b
+end
+
+-- Profile names, sorted alphabetically (case-insensitive).
+function DB.ListProfiles(db)
+    local names = {}
+    for name in pairs(db.profiles) do
+        names[#names + 1] = name
+    end
+    table.sort(names, CompareNames)
+    return names
+end
+
+-- Validates a new name: trimmed, 1 to 64 characters, unique without regard
+-- to case. `except` is a name allowed to match (rename to a new case).
+local function CheckNewName(db, name, except)
+    local clean, err = DB.NormalizeProfileName(name)
+    if not clean then
+        return nil, err
+    end
+    local existing = DB.FindProfileName(db, clean)
+    if existing and existing ~= except then
+        return nil, "name_taken"
+    end
+    return clean
+end
+
+-- `base` if free, else "base 2", "base 3", ... (cut to fit 64 characters).
+function DB.UniqueProfileName(db, base)
+    local clean = DB.NormalizeProfileName(base) or "Imported"
+    if not DB.FindProfileName(db, clean) then
+        return clean
+    end
+    local n = 2
+    while true do
+        local suffix = " " .. n
+        local head = string.sub(clean, 1, DB.MAX_NAME_LENGTH - #suffix)
+        head = string.match(head, "^(.-)%s*$")
+        local candidate = head .. suffix
+        if not DB.FindProfileName(db, candidate) then
+            return candidate
+        end
+        n = n + 1
+    end
+end
+
+-- Adds `profile` (sanitized) under a new name. Returns the name or nil, err.
+function DB.AddProfile(db, name, profile)
+    local clean, err = CheckNewName(db, name)
+    if not clean then
+        return nil, err
+    end
+    db.profiles[clean] = Schema.SanitizeProfile(profile)
+    return clean
+end
+
+-- New profile from the starter seed.
+function DB.CreateProfile(db, name, seed)
+    return DB.AddProfile(db, name, seed())
+end
+
+-- New profile copied from `from` (deep copy through the sanitizer).
+function DB.CopyProfile(db, from, name)
+    if not db.profiles[from] then
+        return nil, "not_found"
+    end
+    return DB.AddProfile(db, name, db.profiles[from])
+end
+
+-- Renames `old`; every character using it follows. Returns the new name.
+function DB.RenameProfile(db, old, name)
+    if not db.profiles[old] then
+        return nil, "not_found"
+    end
+    if old == DB.DEFAULT_PROFILE then
+        return nil, "default_locked"
+    end
+    local clean, err = CheckNewName(db, name, old)
+    if not clean then
+        return nil, err
+    end
+    if clean ~= old then
+        db.profiles[clean] = db.profiles[old]
+        db.profiles[old] = nil
+        for key, value in pairs(db.charProfile) do
+            if value == old then
+                db.charProfile[key] = clean
+            end
+        end
+    end
+    return clean
+end
+
+-- Deletes `name`; its characters go back to Default (created if needed).
+function DB.DeleteProfile(db, name, seed)
+    if not db.profiles[name] then
+        return nil, "not_found"
+    end
+    if name == DB.DEFAULT_PROFILE then
+        return nil, "default_locked"
+    end
+    db.profiles[name] = nil
+    if not db.profiles[DB.DEFAULT_PROFILE] then
+        db.profiles[DB.DEFAULT_PROFILE] = Schema.SanitizeProfile(seed())
+    end
+    for key, value in pairs(db.charProfile) do
+        if value == name then
+            db.charProfile[key] = DB.DEFAULT_PROFILE
+        end
+    end
+    return true
+end
+
+-- Selects profile `name` for the character `charKey`.
+function DB.SetCharProfile(db, charKey, name)
+    if not db.profiles[name] then
+        return nil, "not_found"
+    end
+    db.charProfile[charKey] = name
+    return name
+end
+
+------------------------------------------------------------------------------
 -- Module: binds to the SavedVariables global.
 
 DB.charKey = nil
@@ -200,4 +365,109 @@ function DB.ResetCurrentProfile(kind)
     local seed = (kind == "druid") and ns.Defaults.BuildDruidTestProfile or ns.Defaults.BuildStarterProfile
     DB.profile = DB.ResetProfile(DB.db, DB.profileName, seed)
     return DB.profile
+end
+
+------------------------------------------------------------------------------
+-- Profile actions for the current character (options window). Each returns
+-- a result, or nil and an error code for DB.ErrorText.
+
+function DB.ErrorText(code)
+    local L = ns.L
+    if code == "name_empty" then
+        return L["Enter a profile name."]
+    elseif code == "name_long" then
+        return L["Profile names have at most 64 characters."]
+    elseif code == "name_taken" then
+        return L["A profile with this name already exists."]
+    elseif code == "default_locked" then
+        return L["The Default profile cannot be renamed or deleted."]
+    elseif code == "not_found" then
+        return L["This profile does not exist."]
+    elseif code == "locked" then
+        return L["Not possible in combat or while auras are secret. Try again after combat."]
+    end
+    return ns.ProfileString.ErrorText(code)
+end
+
+-- Switching, deleting and importing rebuild or touch aura grids: only out of
+-- combat and while auras are not secret.
+function DB.CanChangeProfiles()
+    local State = ns.State
+    if State.inCombat or State.aurasSecret then
+        return false
+    end
+    if InCombatLockdown then
+        local ok, locked = pcall(InCombatLockdown)
+        if ok and locked == true then
+            return false
+        end
+    end
+    return true
+end
+
+-- Re-reads the character's profile and applies it live (grids, rank scan,
+-- options window, position popup listen to GA_PROFILE_CHANGED).
+local function ReloadProfile()
+    DB.profileName, DB.profile = DB.ResolveProfile(DB.db, DB.charKey, ns.Defaults.BuildStarterProfile)
+    ns.Events:Fire("GA_PROFILE_CHANGED")
+end
+
+function DB.SelectProfile(name)
+    if not DB.CanChangeProfiles() then
+        return nil, "locked"
+    end
+    local result, err = DB.SetCharProfile(DB.db, DB.charKey, name)
+    if result then
+        ReloadProfile()
+    end
+    return result, err
+end
+
+function DB.NewProfile(name)
+    return DB.CreateProfile(DB.db, name, ns.Defaults.BuildStarterProfile)
+end
+
+function DB.CopyCurrentProfile(name)
+    return DB.CopyProfile(DB.db, DB.profileName, name)
+end
+
+-- Renaming changes no grid: allowed in combat too.
+function DB.RenameAnyProfile(old, name)
+    local result, err = DB.RenameProfile(DB.db, old, name)
+    if result and old == DB.profileName then
+        DB.profileName = result
+    end
+    return result, err
+end
+
+function DB.RemoveProfile(name)
+    if not DB.CanChangeProfiles() then
+        return nil, "locked"
+    end
+    local result, err = DB.DeleteProfile(DB.db, name, ns.Defaults.BuildStarterProfile)
+    if result and name == DB.profileName then
+        ReloadProfile()
+    end
+    return result, err
+end
+
+-- Imports a profile string as a new profile (never activated). An empty
+-- `name` uses the name saved in the string. Returns the new profile name.
+function DB.ImportProfile(text, name)
+    if not DB.CanChangeProfiles() then
+        return nil, "locked"
+    end
+    local data, err = ns.ProfileString.Decode(text)
+    if not data then
+        return nil, err
+    end
+    local clean = DB.NormalizeProfileName(name)
+    if not clean then
+        clean = DB.NormalizeProfileName(data.name) or "Imported"
+    end
+    return DB.AddProfile(DB.db, DB.UniqueProfileName(DB.db, clean), data.profile)
+end
+
+function DB.ExportCurrentProfile()
+    return ns.ProfileString.Encode(DB.profile, DB.profileName)
 end

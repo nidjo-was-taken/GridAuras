@@ -6,8 +6,9 @@
 
 -- Options window: "Grids" section on the left (list, new grid, reorder,
 -- delete), tab section on the right ("Layout" = Options/GridPanel.lua,
--- "Spells" = Options/SpellsPanel.lua), footer (unlock, rank scan status,
--- combat notice).
+-- "Spells" = Options/SpellsPanel.lua), footer (Options view =
+-- Options/GeneralPanel.lua, Profiles view = Options/ProfilesPanel.lua, unlock,
+-- rank scan status, combat notice).
 --
 -- Changes apply live: every edit calls Window.Changed(), which asks the grid
 -- manager for a (coalesced) rebuild. Aura grids queue changes made in combat;
@@ -28,8 +29,9 @@ local frame
 local gridList
 local tabBar
 local panels = {}
-local state = { gridUID = nil, tab = "layout" }
+local state = { gridUID = nil, tab = "layout", view = "grids" }
 local notice, rankStatus, unlockButton
+local gridsSection, contentSection, profilesView, profilesButton, optionsView, optionsButton
 
 local function SourceLabel(source)
     local L = ns.L
@@ -109,9 +111,56 @@ function Window.Refresh()
     if not frame or not frame:IsShown() then
         return
     end
-    RefreshGridList()
-    RefreshTabs()
+    if state.view == "profiles" then
+        profilesView:Refresh()
+    elseif state.view == "options" then
+        optionsView:Refresh()
+    else
+        RefreshGridList()
+        RefreshTabs()
+    end
     RefreshNotice()
+end
+
+-- "grids" (Grids + tab sections), "options" (Options/GeneralPanel.lua) or
+-- "profiles" (Options/ProfilesPanel.lua). The footer button of the open view
+-- reads "Back to grids"; the other one opens its view directly.
+local function SetView(view)
+    local L = ns.L
+    state.view = view
+    W.ClosePopup()
+    local grids = view == "grids"
+    gridsSection:SetShown(grids)
+    contentSection:SetShown(grids)
+    profilesView:SetShown(view == "profiles")
+    optionsView:SetShown(view == "options")
+    if view == "profiles" then
+        profilesView:ResetMessages()
+    end
+    profilesButton:SetText(view == "profiles" and L["Back to grids"] or L["Profiles"])
+    profilesButton:SetActive(view == "profiles")
+    optionsButton:SetText(view == "options" and L["Back to grids"] or L["Options"])
+    optionsButton:SetActive(view == "options")
+    Window.Refresh()
+end
+
+-- Applies the saved font and text size (Options view). Returns false when
+-- the font could not be loaded (the default font is used instead).
+function Window.ApplyFont()
+    local key, size = ns.Schema.ReadOptionsFont(ns.DB.db and ns.DB.db.global)
+    local path
+    for i = 1, #ns.Defaults.FONTS do
+        if ns.Defaults.FONTS[i].key == key then
+            path = ns.Defaults.FONTS[i].path
+        end
+    end
+    local ok = W.SetFontFamily(path)
+    W.SetTextScale(size / ns.Schema.OPTIONS_FONT_SIZE_DEFAULT)
+    W.ClosePopup()
+    if frame then
+        Window.SetScale(Window.GetScale())
+    end
+    return ok
 end
 
 local function RefreshRankStatus()
@@ -182,6 +231,7 @@ end
 
 local function BuildGridsSection(L)
     local section = W.Section(frame, L["Grids"])
+    gridsSection = section
     section:SetPoint("TOPLEFT", 12, SECTION_TOP)
     section:SetPoint("BOTTOMLEFT", 12, SECTION_BOTTOM)
     section:SetWidth(LIST_WIDTH + 24)
@@ -217,6 +267,7 @@ end
 
 local function BuildContentSection(L)
     local section = W.Section(frame, nil)
+    contentSection = section
     section:SetPoint("TOPLEFT", 12 + LIST_WIDTH + 24 + 10, SECTION_TOP)
     section:SetPoint("BOTTOMRIGHT", -12, SECTION_BOTTOM)
 
@@ -243,7 +294,19 @@ local function BuildFooter(L)
     line:SetPoint("BOTTOMLEFT", 12, SECTION_BOTTOM - 10)
     line:SetPoint("BOTTOMRIGHT", -12, SECTION_BOTTOM - 10)
 
-    unlockButton = W.Button(frame, L["Unlock grids"], 110, function()
+    -- Left to right: Options, Profiles, Unlock grids. Buttons follow their
+    -- text (110 px at least); the two status lines take the rest.
+    local function SwitchTo(view)
+        SetView(state.view == view and "grids" or view)
+    end
+    optionsButton = W.Button(frame, L["Options"], nil, function() SwitchTo("options") end)
+    optionsButton.minWidth = 110
+    optionsButton:SetPoint("BOTTOMLEFT", 12, 14)
+    profilesButton = W.Button(frame, L["Profiles"], nil, function() SwitchTo("profiles") end)
+    profilesButton.minWidth = 110
+    profilesButton:SetPoint("LEFT", optionsButton, "RIGHT", 8, 0)
+
+    unlockButton = W.Button(frame, L["Unlock grids"], nil, function()
         if not ns.Holder.SetUnlocked(not ns.Holder.unlocked) then
             ns:Print(L["Cannot unlock grids in combat."])
         elseif ns.Holder.unlocked then
@@ -251,24 +314,26 @@ local function BuildFooter(L)
         end
         RefreshNotice()
     end)
-    unlockButton:SetPoint("BOTTOMLEFT", 12, 14)
-    local scan = W.Button(frame, L["Find all ranks"], 110, function()
-        ns.RankCache.Start(true)
-        RefreshRankStatus()
-    end)
-    scan:SetPoint("LEFT", unlockButton, "RIGHT", 8, 0)
+    unlockButton.minWidth = 110
+    unlockButton:SetPoint("LEFT", profilesButton, "RIGHT", 8, 0)
+    -- Re-measure: SetText ran before minWidth was set.
+    optionsButton:SetText(L["Options"])
+    profilesButton:SetText(L["Profiles"])
+    unlockButton:SetText(L["Unlock grids"])
 
     -- Two lines next to the buttons: rank scan status, then combat notice.
     rankStatus = W.LineLabel(frame, "", "GameFontDisableSmall")
-    rankStatus:SetPoint("TOPLEFT", scan, "TOPRIGHT", 12, 1)
+    rankStatus:SetPoint("TOPLEFT", unlockButton, "TOPRIGHT", 12, 1)
     rankStatus:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
     notice = W.LineLabel(frame, "", "GameFontRedSmall")
-    notice:SetPoint("BOTTOMLEFT", scan, "BOTTOMRIGHT", 12, -1)
+    notice:SetPoint("BOTTOMLEFT", unlockButton, "BOTTOMRIGHT", 12, -1)
     notice:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
 end
 
 local function Build()
     local L = ns.L
+    -- Font objects take the saved family before any text is created.
+    Window.ApplyFont()
     frame = CreateFrame("Frame", nil, UIParent)
     frame:SetSize(WIDTH, HEIGHT)
     frame:SetPoint("CENTER")
@@ -319,6 +384,14 @@ local function Build()
     BuildGridsSection(L)
     BuildContentSection(L)
     BuildFooter(L)
+    profilesView = ns.OptionsProfilesPanel.Create(frame)
+    profilesView:SetPoint("TOPLEFT", 12, SECTION_TOP)
+    profilesView:SetPoint("BOTTOMRIGHT", -12, SECTION_BOTTOM)
+    profilesView:Hide()
+    optionsView = ns.OptionsGeneralPanel.Create(frame)
+    optionsView:SetPoint("TOPLEFT", 12, SECTION_TOP)
+    optionsView:SetPoint("BOTTOMRIGHT", -12, SECTION_BOTTOM)
+    optionsView:Hide()
 
     -- Rank scan status, polled only while the window is open.
     local elapsed = 0
@@ -388,7 +461,7 @@ function Window.SetScale(scale)
     end
     W.ClosePopup()
     if frame then
-        frame:SetScale(scale)
+        frame:SetScale(scale * W.GetTextScale())     -- window scale x text size
         frame.controls.slider:SetValue(math.floor(scale * 100 + 0.5))
         Window.KeepCornerOnScreen()
     end
@@ -420,13 +493,21 @@ local function OnExternalChange()
 end
 
 local function OnRanksUpdated()
-    if frame and frame:IsShown() then
+    if frame and frame:IsShown() and state.view == "grids" then
         RefreshTabs()
     end
+end
+
+-- Another profile is active: nothing of the old one may stay selected.
+local function OnProfileChanged()
+    state.gridUID = nil
+    W.ClosePopup()
+    Window.Refresh()
 end
 
 function Window:OnEnable()
     Events:On("GA_STATE_CHANGED", OnExternalChange)
     Events:On("GA_LOCK_CHANGED", OnExternalChange)
     Events:On("GA_RANKS_UPDATED", OnRanksUpdated)
+    Events:On("GA_PROFILE_CHANGED", OnProfileChanged)
 end

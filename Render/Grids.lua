@@ -64,6 +64,11 @@ end
 
 local requestSync
 
+local function OnProfileChanged()
+    Grids.Sync(true)
+    ns.RankCache.Start(false)
+end
+
 function Grids:OnInit()
     requestSync = Events:NewCoalescer(function()
         Grids.Sync(true)
@@ -84,6 +89,9 @@ function Grids:OnEnable()
     Events:On("UI_SCALE_CHANGED", requestSync.Request)
     Events:On("DISPLAY_SIZE_CHANGED", requestSync.Request)
     Events:On("GA_RANKS_UPDATED", requestSync.Request)
+    -- Profile switch (refused in combat and while auras are secret): every
+    -- instance is rebuilt from the new profile tables, the others deactivate.
+    Events:On("GA_PROFILE_CHANGED", OnProfileChanged)
 end
 
 function Grids:Refresh()

@@ -132,7 +132,11 @@ local function Open(frame)
     popup:ClearAllPoints()
     local ok, x, y = pcall(GetCursorPosition)
     local okScale, scale = pcall(UIParent.GetEffectiveScale, UIParent)
+    -- Text size of the Options view: a scale, like the options window.
+    local textScale = W.GetTextScale()
+    popup:SetScale(textScale)
     if ok and type(x) == "number" and type(y) == "number" and okScale and type(scale) == "number" and scale > 0 then
+        scale = scale * textScale
         popup:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale + 12, y / scale - 12)
     else
         popup:SetPoint("CENTER")

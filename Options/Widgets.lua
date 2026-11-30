@@ -70,6 +70,98 @@ local function TextWidth(fontString)
 end
 W.TextWidth = TextWidth
 
+------------------------------------------------------------------------------
+-- Fonts. The window uses its own Font objects (copies of Blizzard's font
+-- objects, never Blizzard's objects themselves) with the family chosen in the
+-- Options view. The text size is a layout factor (W.GetTextScale) that the
+-- window and its popups apply as a scale: text, buttons, rows and panels grow
+-- together, so nothing overlaps. Widgets that measure their text register a
+-- relayout function, run after a family change.
+
+local fontObjects = {}      -- Blizzard font name -> our Font object
+local fontFamily            -- font file, nil = Blizzard's own
+local textScale = 1
+local relayout = setmetatable({}, { __mode = "k" })    -- widget -> function
+
+local function ApplyFamily(font, baseName)
+    local base = _G[baseName]
+    pcall(font.CopyFontObject, font, base)
+    if not fontFamily then
+        return true
+    end
+    local okGet, _, size, flags = pcall(base.GetFont, base)
+    if not okGet or not IsNumber(size) then
+        return true
+    end
+    local okSet, result = pcall(font.SetFont, font, fontFamily, size, flags or "")
+    if not okSet or result == false then
+        pcall(font.CopyFontObject, font, base)
+        return false
+    end
+    return true
+end
+
+-- Our Font object for a Blizzard font name (the name itself if it cannot be
+-- created).
+local function FontFor(name)
+    name = name or "GameFontHighlightSmall"
+    local font = fontObjects[name]
+    if font then
+        return font
+    end
+    if not _G[name] or not CreateFont then
+        return name
+    end
+    local ok, created = pcall(CreateFont, "GridAuras" .. name)
+    if not ok or not created then
+        return name
+    end
+    fontObjects[name] = created
+    ApplyFamily(created, name)
+    return created
+end
+W.FontFor = FontFor
+
+function W.WatchLayout(widget, fn)
+    relayout[widget] = fn
+end
+
+local function RunRelayout()
+    for widget, fn in pairs(relayout) do
+        pcall(fn, widget)
+    end
+end
+
+-- Sets the font file of every Font object (nil = Blizzard's). Returns false
+-- and goes back to Blizzard's font when the file cannot be loaded.
+function W.SetFontFamily(path)
+    fontFamily = path
+    local ok = true
+    for name, font in pairs(fontObjects) do
+        if not ApplyFamily(font, name) then
+            ok = false
+        end
+    end
+    if not ok then
+        fontFamily = nil
+        for name, font in pairs(fontObjects) do
+            ApplyFamily(font, name)
+        end
+    end
+    RunRelayout()
+    -- Text widths can lag the font change by a frame.
+    C_Timer.After(0, RunRelayout)
+    return ok
+end
+
+function W.SetTextScale(scale)
+    textScale = IsNumber(scale) and scale > 0 and scale or 1
+end
+
+function W.GetTextScale()
+    return textScale
+end
+
 -- Plain background and 1 px border; returns the border textures.
 function W.Backdrop(frame, background, border)
     local bg = frame:CreateTexture(nil, "BACKGROUND")
@@ -113,7 +205,8 @@ function W.Label(parent, text, font, color)
         font = DIM_FONTS[font]
         color = color or C.dim
     end
-    local label = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
+    local label = parent:CreateFontString(nil, "OVERLAY")
+    label:SetFontObject(FontFor(font or "GameFontHighlightSmall"))
     label:SetJustifyH("LEFT")
     label:SetText(text or "")
     if color then
@@ -275,6 +368,7 @@ function W.Button(parent, text, width, onClick, variant)
     if onClick then
         button:SetScript("OnClick", onClick)
     end
+    W.WatchLayout(button, ButtonResize)
     button:SetText(text)
     ButtonColors(button)
     return button
@@ -355,8 +449,12 @@ function W.TabBar(parent, tabs, onSelect)
         tab:SetHeight(26)
         tab.label = W.LineLabel(tab, tabs[i].text, "GameFontNormal")
         tab.label:SetPoint("CENTER", 0, 1)
-        local width = TextWidth(tab.label)
-        tab:SetWidth(width and (floor(width + 0.5) + 24) or 100)
+        local function Measure(self)
+            local width = TextWidth(self.label)
+            self:SetWidth(width and (floor(width + 0.5) + 24) or 100)
+        end
+        Measure(tab)
+        W.WatchLayout(tab, Measure)
         tab.underline = tab:CreateTexture(nil, "OVERLAY")
         SetColor(tab.underline, C.accent)
         tab.underline:SetHeight(2)
@@ -472,8 +570,12 @@ function W.Checkbox(parent, label, onChange)
     SetColor(box.check, C.accent)
     box.label = W.LineLabel(box, label, "GameFontHighlightSmall")
     box.label:SetPoint("LEFT", box.square, "RIGHT", 6, 0)
-    local width = TextWidth(box.label)
-    box:SetWidth(width and (floor(width + 0.5) + 22) or 160)
+    local function Measure(self)
+        local width = TextWidth(self.label)
+        self:SetWidth(width and (floor(width + 0.5) + 22) or 160)
+    end
+    Measure(box)
+    W.WatchLayout(box, Measure)
     box.checked = false
     box.check:Hide()
 
@@ -501,7 +603,7 @@ function W.EditBox(parent, width, onCommit)
     local box = CreateFrame("EditBox", nil, parent)
     box:SetSize(width or 120, 22)
     box:SetAutoFocus(false)
-    box:SetFontObject("GameFontHighlightSmall")
+    box:SetFontObject(FontFor("GameFontHighlightSmall"))
     box:SetTextInsets(6, 6, 0, 0)
     W.Backdrop(box, C.field, C.border)
     box.value = ""
@@ -810,6 +912,78 @@ function W.Dropdown(parent, label, width, options, onChange)
         field.text:SetText(text)
     end
     return frame
+end
+
+------------------------------------------------------------------------------
+-- Text area: multi-line edit box in a scroll frame (mouse wheel), for long
+-- strings. area.box is the edit box; area:SetText / GetText / SelectAll.
+
+function W.TextArea(parent, width, height)
+    local area = CreateFrame("Frame", nil, parent)
+    area:SetSize(width, height)
+    W.Backdrop(area, C.field, C.border)
+    local scroll = CreateFrame("ScrollFrame", nil, area)
+    scroll:SetPoint("TOPLEFT", 6, -5)
+    scroll:SetPoint("BOTTOMRIGHT", -6, 5)
+    local box = CreateFrame("EditBox", nil, scroll)
+    box:SetMultiLine(true)
+    box:SetAutoFocus(false)
+    box:SetFontObject(FontFor("GameFontHighlightSmall"))
+    if box.SetMaxLetters then
+        box:SetMaxLetters(0)
+    end
+    box:SetWidth(width - 12)
+    box:SetHeight(height - 10)
+    scroll:SetScrollChild(box)
+    area.scroll, area.box = scroll, box
+
+    -- Keep the cursor line visible while typing or pasting.
+    box:SetScript("OnCursorChanged", function(_, _, y, _, lineHeight)
+        local top = scroll:GetVerticalScroll()
+        local visible = scroll:GetHeight()
+        if not (IsNumber(y) and IsNumber(lineHeight) and IsNumber(top) and IsNumber(visible)) then
+            return
+        end
+        local cursorTop = -y
+        if cursorTop < top then
+            scroll:SetVerticalScroll(cursorTop)
+        elseif cursorTop + lineHeight > top + visible then
+            scroll:SetVerticalScroll(cursorTop + lineHeight - visible)
+        end
+    end)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEditFocusGained", function() SetBorderColor(area, C.accent) end)
+    box:SetScript("OnEditFocusLost", function() SetBorderColor(area, C.border) end)
+    box:SetScript("OnTextChanged", function(self, userInput)
+        if userInput and area.onChange then
+            area.onChange(self:GetText())
+        end
+    end)
+
+    area:EnableMouse(true)
+    area:SetScript("OnMouseDown", function() box:SetFocus() end)
+    area:EnableMouseWheel(true)
+    area:SetScript("OnMouseWheel", function(_, delta)
+        local range = scroll:GetVerticalScrollRange()
+        local current = scroll:GetVerticalScroll()
+        if IsNumber(range) and IsNumber(current) then
+            scroll:SetVerticalScroll(math.min(math.max(current - delta * 30, 0), range))
+        end
+    end)
+
+    function area:SetText(text)
+        box:SetText(text or "")
+        box:SetCursorPosition(0)
+        scroll:SetVerticalScroll(0)
+    end
+    function area:GetText()
+        return box:GetText()
+    end
+    function area:SelectAll()
+        box:SetFocus()
+        box:HighlightText()
+    end
+    return area
 end
 
 ------------------------------------------------------------------------------

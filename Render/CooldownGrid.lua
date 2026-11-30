@@ -240,7 +240,7 @@ function Instance:UpdateButton(button)
     button.icon:SetDesaturated(dimmed)
     button:SetAlpha(dimmed and (self.grid.dimAlpha or 0.35) or 1)
 
-    local visible = button.valid and (ns.Holder.unlocked or not ready or entry.inactive == "dim")
+    local visible = button.valid and (ns.Holder.unlocked or not ready or ns.Schema.IsFixed(entry))
     if visible ~= button.visible then
         button.visible = visible
         return true

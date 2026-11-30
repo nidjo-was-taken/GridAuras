@@ -11,8 +11,9 @@
 -- combat with secret aura data. Our Lua never reads aura data here.
 --   * compact entry ("hide, the grid compacts") = one aura group with
 --     maxFrameCount 1; the flow layout skips empty groups.
---   * fixed entry ("keep a slot, dimmed") = one aura slot anchored on a
---     dimmed placeholder that we own; the live button covers it.
+--   * fixed entry ("keep the slot", dimmed or not) = one aura slot anchored
+--     on a placeholder that we own (dimmed for "dim", in colour for "keep");
+--     the live button covers it.
 -- Fixed entries come first, then the compact area (see Layout.CompactAnchor).
 --
 -- Sources: "buff" = unit player, HELPFUL (or HELPFUL|PLAYER when onlyMine);
@@ -294,11 +295,17 @@ function Instance:PlacePlaceholder(position, entry, x, y, isFixed)
     local m = self.metrics
     frame.isFixed = isFixed
     frame:SetSize(m.size, m.size)
-    frame.skin.showDebuffBorder = self.source == "debuff" and self.grid.dispelBorder == true
+    -- "keep": a plain icon in colour at full opacity, no debuff border.
+    local keep = isFixed and entry.inactive == "keep"
+    frame.skin.showDebuffBorder = not keep and self.source == "debuff" and self.grid.dispelBorder == true
     IconStyle.ApplySkin(frame, frame.skin, self.grid.iconStyle, self.source, m.size, self.pixel)
     frame.icon:SetTexture(Compat.GetSpellTexture(entry.spellID) or 134400)
-    frame.icon:SetDesaturated(true)
-    frame:SetAlpha(isFixed and (self.grid.dimAlpha or 0.35) or 0.6)
+    frame.icon:SetDesaturated(not keep)
+    if keep then
+        frame:SetAlpha(1)
+    else
+        frame:SetAlpha(isFixed and (self.grid.dimAlpha or 0.35) or 0.6)
+    end
     frame:ClearAllPoints()
     frame:SetPoint(m.origin, self.holder, m.origin, x, y)
     return frame
@@ -367,7 +374,7 @@ function Instance:SplitEntries()
     for i = 1, #entries do
         local entry = entries[i]
         if self:IsEntryShown(entry) then
-            if entry.inactive == "dim" then
+            if ns.Schema.IsFixed(entry) then
                 fixed[#fixed + 1] = entry
             else
                 compact[#compact + 1] = entry
@@ -377,7 +384,9 @@ function Instance:SplitEntries()
 end
 
 function Instance:KeyFor(entry)
-    local kind = (entry.inactive == "dim") and "s" or "e"
+    -- "keep" and "dim" share the slot key: switching between them only
+    -- restyles the placeholder.
+    local kind = ns.Schema.IsFixed(entry) and "s" or "e"
     return "g" .. self.grid.uid .. kind .. entry.uid
 end
 
@@ -596,7 +605,7 @@ function Instance:GetStatusLines()
             local family = self.families[self:KeyFor(entry)]
             lines[#lines + 1] = string.format(L["  %d. %s (%d), %s, %s, ranks: %s"],
                 i, name, entry.spellID,
-                entry.inactive == "dim" and L["fixed"] or L["compact"],
+                ns.Schema.IsFixed(entry) and L["fixed"] or L["compact"],
                 self:FilterFor(entry),
                 family and Ranks.FormatList(family, 15) or "-")
         else

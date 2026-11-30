@@ -18,7 +18,13 @@ ns.Schema = Schema
 local floor = math.floor
 
 Schema.SOURCES = { buff = true, debuff = true, cooldown = true }
-Schema.INACTIVE = { hide = true, dim = true }
+-- hide = compact; keep = fixed slot, icon in colour; dim = fixed slot, dimmed.
+Schema.INACTIVE = { hide = true, keep = true, dim = true }
+
+-- "keep" and "dim" entries have a fixed slot.
+function Schema.IsFixed(entry)
+    return entry.inactive == "dim" or entry.inactive == "keep"
+end
 Schema.POINTS = {
     TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true,
     RIGHT = true, BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true,
@@ -212,6 +218,18 @@ function Schema.SanitizeGrid(grid)
     local nextUID = PositiveInteger(grid.nextEntryUID) or 1
     result.nextEntryUID = (nextUID > maxUID) and nextUID or (maxUID + 1)
     return result
+end
+
+-- Options window font (account settings in GridAurasDB.global): returns the
+-- font key and the text size, validated.
+Schema.OPTIONS_FONT_SIZE_MIN, Schema.OPTIONS_FONT_SIZE_MAX = 8, 14
+Schema.OPTIONS_FONT_SIZE_DEFAULT = 10      -- Blizzard's small font: the v0.6.0 look
+
+function Schema.ReadOptionsFont(global)
+    global = type(global) == "table" and global or {}
+    return OneOf(global.optionsFont, Schema.FONTS, "default"),
+        Integer(global.optionsFontSize, Schema.OPTIONS_FONT_SIZE_DEFAULT,
+            Schema.OPTIONS_FONT_SIZE_MIN, Schema.OPTIONS_FONT_SIZE_MAX)
 end
 
 -- Returns a clean profile { nextUID, grids }.

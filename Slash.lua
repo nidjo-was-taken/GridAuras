@@ -28,6 +28,7 @@ local function PrintHelp()
     ns:Print(L["/ga reset druid - reset the current profile to the druid test grids"])
     ns:Print(L["/ga ranks - scan every spell ID again to find all ranks"])
     ns:Print(L["/ga scale reset - options window back to 100%"])
+    ns:Print(L["/ga minimap - show or hide the minimap button"])
 end
 
 local function PrintLines(lines)
@@ -162,6 +163,15 @@ local function HandleCommand(message)
     elseif command == "scale" and string.lower(rest or "") == "reset" then
         ns.Options.SetScale(1)
         ns:Print(L["Options window scale reset to 100%."])
+    elseif command == "minimap" then
+        local shown = not ns.MinimapButton.IsShownSetting()
+        ns.MinimapButton.SetShown(shown)
+        if shown then
+            ns:Print(L["Minimap button shown."])
+        else
+            ns:Print(L["Minimap button hidden. Type /ga minimap to show it again."])
+        end
+        ns.Options.Refresh()
     elseif command == "ranks" then
         if ns.RankCache.Start(true) then
             waitingForRanks = true

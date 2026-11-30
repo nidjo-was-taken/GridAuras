@@ -9,7 +9,7 @@
 local ADDON, ns = ...
 
 ns.ADDON = ADDON
-ns.VERSION = "0.5.6"
+ns.VERSION = "0.6.1"
 
 ------------------------------------------------------------------------------
 -- Locale: keys are the English text. A missing key returns the key itself,
