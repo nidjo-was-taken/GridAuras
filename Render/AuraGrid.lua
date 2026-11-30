@@ -27,6 +27,7 @@
 
 local ADDON, ns = ...
 local Events, Compat, Layout, Ranks, IconStyle = ns.Events, ns.Compat, ns.Layout, ns.Ranks, ns.IconStyle
+local Glow, GlowRender = ns.Glow, ns.GlowRender
 
 local AuraGrid = ns:NewModule("AuraGrid")
 ns.AuraGrid = AuraGrid
@@ -75,6 +76,8 @@ function AuraGrid.New(source)
     self.placeholders = {}  -- position -> placeholder frame
     self.placeholderCount = 0
     self.reported = {}
+    self.flow = {}          -- compact-area layout, shared with the glow mirrors
+    self.glows = {}         -- entry uid -> glow record
     return self
 end
 
@@ -346,7 +349,8 @@ function Instance:EnsureContainer()
         return false
     end
     self.container = frame
-    frame:SetFrameLevel(self.holder:GetFrameLevel() + 5)
+    -- Above the inset glows (holder + 2 to + 6), below the other glows (+ 20).
+    frame:SetFrameLevel(self.holder:GetFrameLevel() + 10)
     self:Call(frame, "SetUnit", self.unit)
     return true
 end
@@ -514,12 +518,12 @@ function Instance:BuildNow(settings)
     local lineSpacing = m.lineStep - m.size
     local axis, hSign, vSign = Layout.FlowDirections(m)
     local point, x, y, cells = Layout.CompactAnchor(m, nFixed)
-    self:Call(container, "SetFlowLayoutAxis", FlowAxis(axis))
-    self:Call(container, "SetFlowLayoutAnchorPoint", m.origin)
-    self:Call(container, "SetFlowLayoutGrowthDirection", hSign, vSign)
-    self:Call(container, "SetFlowLayoutMaximumLineSize", Layout.FlowMaxLineSize(cells, m.size, spacing))
-    self:Call(container, "ClearAllPoints")
-    self:Call(container, "SetPoint", point, self.holder, m.origin, x, y)
+    local flow = self.flow
+    flow.axis, flow.hSign, flow.vSign = FlowAxis(axis), hSign, vSign
+    flow.maxLine = Layout.FlowMaxLineSize(cells, m.size, spacing)
+    flow.point, flow.x, flow.y = point, x, y
+    flow.spacing, flow.lineSpacing = spacing, lineSpacing
+    self:ApplyFlow(container)
 
     for key in pairs(self.usedKeys) do
         self.usedKeys[key] = nil
@@ -538,7 +542,318 @@ function Instance:BuildNow(settings)
     self:ApplyPlaceholderVisibility()
     ns.Holder.ApplyLock(self.holder)
     self:Call(container, "UpdateAllAuras")
+    self:BuildGlows()
     self:ApplyVisibility()
+end
+
+-- Flow layout and anchor of the compact area, shared by the grid's container
+-- and its glow mirrors (same layout = same compaction).
+function Instance:ApplyFlow(container)
+    local flow, m = self.flow, self.metrics
+    self:Call(container, "SetFlowLayoutAxis", flow.axis)
+    self:Call(container, "SetFlowLayoutAnchorPoint", m.origin)
+    self:Call(container, "SetFlowLayoutGrowthDirection", flow.hSign, flow.vSign)
+    self:Call(container, "SetFlowLayoutMaximumLineSize", flow.maxLine)
+    self:Call(container, "ClearAllPoints")
+    self:Call(container, "SetPoint", flow.point, self.holder, m.origin, flow.x, flow.y)
+end
+
+------------------------------------------------------------------------------
+-- Glows (out of combat only, like every build of this grid)
+--
+--   mode "mirror": a second AuraContainer (the mirror) with the same groups
+--     as the grid up to this entry, so its button for this entry shows and
+--     moves exactly like the real icon; only that button carries a visual.
+--   mode "inactive": a visual inside the fixed slot, under the live button
+--     (which covers it while the aura is there).
+--   mode "slot": a visual around the fixed slot.
+--   "Stacks threshold X" (mirror): the mirror button's visual sits in its
+--     application bar, shown by the button from X applications on.
+-- Each glow has two gates of ours (under the grid's container for
+-- "inactive", above it otherwise); their alpha carries the never-secret
+-- conditions, also in combat.
+
+local function NewGlowRecord()
+    return { plan = {} }
+end
+
+function Instance:GateFor(record, low)
+    local key = low and "gateLow" or "gateHigh"
+    local gate = record[key]
+    if not gate then
+        local level = self.holder:GetFrameLevel() + (low and 2 or 20)
+        gate = GlowRender.NewGate(self.holder, level)
+        record[key] = gate
+    end
+    return gate
+end
+
+function Instance:NewMirror(gate)
+    local ok, container = pcall(CreateFrame, "AuraContainer", nil, gate, TEMPLATE)
+    if not ok or not container then
+        self:Report("CreateFrame AuraContainer (glow): " .. tostring(container))
+        return nil
+    end
+    pcall(container.EnableMouse, container, false)
+    self:Call(container, "SetUnit", self.unit)
+    return {
+        container = container,
+        groupKeys = {}, slotButtons = {}, usedKeys = {}, inits = {},
+        visuals = {},        -- { button, visual, key }
+    }
+end
+
+-- Visual of a mirror button: native (the container shows it), animations
+-- handed to the button. Out of combat only.
+function Instance:SyncMirrorVisual(mirror, item)
+    local button, visual = item.button, item.visual
+    local mine = item.key == mirror.glowKey and mirror.entry ~= nil
+    -- Without an application bar, a stacks condition cannot be honoured.
+    local stacksOK = GlowRender.SetStacksMin(button, item.bar, mine and mirror.stacksMin or 0)
+        or (mine and mirror.stacksMin == 0)
+    visual:SetShown(mine and stacksOK)
+    if not mine then
+        return
+    end
+    local size = self.metrics.size
+    self:Call(button, "SetSize", size, size)
+    GlowRender.ApplyVisual(visual, mirror.entry.glow, button, size, self.pixel, false)
+end
+
+function Instance:GetMirrorInit(mirror, key)
+    local init = mirror.inits[key]
+    if not init then
+        init = function(button)
+            GlowRender.DisableMouse(button)
+            if key ~= mirror.glowKey then
+                return
+            end
+            local bar = GlowRender.NewStacksBar(button)
+            local visual = GlowRender.NewVisual(bar or button, true)
+            GlowRender.RegisterNativeAnimations(button, visual)
+            local item = { button = button, visual = visual, key = key, bar = bar }
+            mirror.visuals[#mirror.visuals + 1] = item
+            local ok, err = pcall(self.SyncMirrorVisual, self, mirror, item)
+            if not ok then
+                self:Report("glow: " .. tostring(err))
+            end
+        end
+        mirror.inits[key] = init
+    end
+    return init
+end
+
+-- Groups (compact) or slot (fixed) of a mirror, like the real container.
+function Instance:SetupMirror(mirror, entry, isFixed, index, plan)
+    local container, m = mirror.container, self.metrics
+    mirror.entry = entry
+    mirror.glowKey = self:KeyFor(entry)
+    mirror.stacksMin = plan.stacksMin
+    for key in pairs(mirror.usedKeys) do
+        mirror.usedKeys[key] = nil
+    end
+    for i = 1, #mirror.visuals do
+        self:SyncMirrorVisual(mirror, mirror.visuals[i])
+    end
+
+    if isFixed then
+        local key = mirror.glowKey
+        mirror.usedKeys[key] = true
+        local filters = { includeSpellIDs = self.families[key] }
+        local button = mirror.slotButtons[key]
+        if not button then
+            local ok, result = self:Call(container, "AddAuraSlot", key, self:FilterFor(entry), {
+                candidateFilters = filters,
+                initializeFrame = self:GetMirrorInit(mirror, key),
+            })
+            if ok and result then
+                button = result
+                mirror.slotButtons[key] = button
+            end
+        else
+            self:Call(container, "SetAuraSlotFilterString", key, self:FilterFor(entry))
+            self:Call(container, "SetAuraSlotCandidateFilters", key, filters)
+            self:Call(container, "SetAuraSlotEnabled", key, true)
+        end
+        local placeholder = self.placeholders[index]
+        if button and placeholder then
+            self:Call(button, "SetSize", m.size, m.size)
+            self:Call(button, "ClearAllPoints")
+            self:Call(button, "SetPoint", "CENTER", placeholder, "CENTER", 0, 0)
+        end
+    else
+        self:ApplyFlow(container)
+        local flow = self.flow
+        for j = 1, index do
+            local other = self.compactEntries[j]
+            local key = self:KeyFor(other)
+            mirror.usedKeys[key] = true
+            local filters = { includeSpellIDs = self.families[key] }
+            local layout = {
+                groupSpacing = flow.spacing,
+                lineSpacing = flow.lineSpacing,
+                groupLineSpacing = flow.lineSpacing,
+                elementWidth = m.size,
+                elementHeight = m.size,
+                layoutIndex = j,
+            }
+            if not mirror.groupKeys[key] then
+                local ok = self:Call(container, "AddAuraGroup", key, self:FilterFor(other), {
+                    maxFrameCount = 1,
+                    candidateFilters = filters,
+                    layout = layout,
+                    initializeFrame = self:GetMirrorInit(mirror, key),
+                })
+                if ok then
+                    mirror.groupKeys[key] = true
+                end
+            else
+                self:Call(container, "SetAuraGroupFilterString", key, self:FilterFor(other))
+                self:Call(container, "SetAuraGroupCandidateFilters", key, filters)
+                self:Call(container, "SetAuraGroupLayout", key, layout)
+                self:Call(container, "SetAuraGroupEnabled", key, true)
+            end
+        end
+    end
+    self:DisableMirrorKeys(mirror)
+    self:Call(container, "UpdateAllAuras")
+end
+
+function Instance:DisableMirrorKeys(mirror)
+    for key in pairs(mirror.groupKeys) do
+        if not mirror.usedKeys[key] then
+            self:Call(mirror.container, "SetAuraGroupEnabled", key, false)
+        end
+    end
+    for key in pairs(mirror.slotButtons) do
+        if not mirror.usedKeys[key] then
+            self:Call(mirror.container, "SetAuraSlotEnabled", key, false)
+        end
+    end
+end
+
+function Instance:DisableMirror(mirror)
+    if not mirror or not mirror.entry then
+        return
+    end
+    mirror.entry = nil
+    for key in pairs(mirror.usedKeys) do
+        mirror.usedKeys[key] = nil
+    end
+    for i = 1, #mirror.visuals do
+        self:SyncMirrorVisual(mirror, mirror.visuals[i])
+    end
+    self:DisableMirrorKeys(mirror)
+end
+
+local PARTS = { "visualLow", "visualHigh" }
+
+-- Turns off every part of a glow record except the mirror (`keepMirror`)
+-- and the part named `keep` (one of PARTS, or nil).
+function Instance:ReleaseGlowParts(record, keepMirror, keep)
+    if not keepMirror then
+        self:DisableMirror(record.mirror)
+    end
+    for i = 1, #PARTS do
+        local name = PARTS[i]
+        local part = record[name]
+        if part and name ~= keep then
+            part:Hide()
+        end
+    end
+    local low = keep ~= nil and string.sub(keep, -3) == "Low"
+    local high = keepMirror or (keep ~= nil and not low)
+    if record.gateLow then
+        record.gateLow:SetShown(low)
+        record.gateLow:SetAlpha(0)
+    end
+    if record.gateHigh then
+        record.gateHigh:SetShown(high)
+        record.gateHigh:SetAlpha(0)
+    end
+    record.gate = (low and record.gateLow) or (high and record.gateHigh) or nil
+end
+
+function Instance:BuildGlow(entry, isFixed, index)
+    local record = self.glows[entry.uid]
+    if not record then
+        record = NewGlowRecord()
+        self.glows[entry.uid] = record
+    end
+    record.used = true
+    record.usable = false
+    local plan = Glow.Resolve(entry.glow, self.source, isFixed, record.plan)
+    if not plan.on then
+        self:ReleaseGlowParts(record)
+        return
+    end
+
+    local size = self.metrics.size
+    if plan.mode == "mirror" then
+        local gate = self:GateFor(record, false)
+        record.mirror = record.mirror or self:NewMirror(gate)
+        if record.mirror then
+            self:SetupMirror(record.mirror, entry, isFixed, index, plan)
+        end
+        self:ReleaseGlowParts(record, true)
+        return
+    end
+
+    local low = plan.mode == "inactive"
+    local suffix = low and "Low" or "High"
+    local gate = self:GateFor(record, low)
+    local placeholder = self.placeholders[index]
+    if not placeholder then
+        self:ReleaseGlowParts(record)
+        return
+    end
+    local key = "visual" .. suffix
+    record[key] = record[key] or GlowRender.NewVisual(gate, false)
+    record[key]:Show()
+    GlowRender.ApplyVisual(record[key], entry.glow, placeholder, size, self.pixel, low)
+    record.usable = true
+    self:ReleaseGlowParts(record, false, key)
+end
+
+function Instance:BuildGlows()
+    for _, record in pairs(self.glows) do
+        record.used = false
+    end
+    for i = 1, #self.fixedEntries do
+        self:BuildGlow(self.fixedEntries[i], true, i)
+    end
+    for j = 1, #self.compactEntries do
+        self:BuildGlow(self.compactEntries[j], false, j)
+    end
+    for _, record in pairs(self.glows) do
+        if not record.used then
+            record.plan.on = false
+            self:ReleaseGlowParts(record)
+        end
+    end
+    self:UpdateGlowGates()
+end
+
+-- Never-secret conditions: alpha of our gates (allowed in combat).
+function Instance:UpdateGlowGates()
+    local State = ns.State
+    for _, record in pairs(self.glows) do
+        local gate = record.gate
+        if gate then
+            local open = self.active and record.used
+                and Glow.StaticGate(record.plan, State.inCombat, State.hostileTarget, ns.Holder.unlocked)
+            gate:SetAlpha(open and 1 or 0)
+        end
+    end
+end
+
+function Instance:RefreshMirrors()
+    for _, record in pairs(self.glows) do
+        local mirror = record.mirror
+        if mirror and mirror.entry then
+            self:Call(mirror.container, "UpdateAllAuras")
+        end
+    end
 end
 
 -- Builds now when safe, otherwise when combat / secret auras end. `quiet`
@@ -576,6 +891,11 @@ function Instance:DisableAll()
     end
     if self.container then
         self:DisableUnused()
+        for _, record in pairs(self.glows) do
+            record.used = false
+            record.plan.on = false
+            self:ReleaseGlowParts(record)
+        end
     end
 end
 
@@ -608,6 +928,13 @@ function Instance:GetStatusLines()
                 ns.Schema.IsFixed(entry) and L["fixed"] or L["compact"],
                 self:FilterFor(entry),
                 family and Ranks.FormatList(family, 15) or "-")
+            local record = self.glows[entry.uid]
+            if record and entry.glow and entry.glow.enabled then
+                local mirror = record.mirror
+                local ready = record.plan.on and (record.plan.mode ~= "mirror" and record.usable == true
+                    or (mirror ~= nil and mirror.entry ~= nil and #mirror.visuals > 0))
+                lines[#lines + 1] = GlowRender.StatusLine(record.plan, ready, nil)
+            end
         else
             lines[#lines + 1] = string.format(L["  %d. unknown spell ID %d"], i, entry.spellID)
         end
@@ -635,6 +962,7 @@ local function OnStateChanged()
             end
         end
         instance:ApplyVisibility()
+        instance:UpdateGlowGates()
     end
 end
 
@@ -645,6 +973,7 @@ local function OnLockChanged()
             ns.Holder.ApplyLock(instance.holder)
             instance:ApplyPlaceholderVisibility()
             instance:ApplyVisibility()
+            instance:UpdateGlowGates()
         end
     end
 end
@@ -654,6 +983,7 @@ local function RefreshContainers()
         local instance = instances[i]
         if instance.container and instance.active then
             instance:Call(instance.container, "UpdateAllAuras")
+            instance:RefreshMirrors()
         end
     end
 end
@@ -664,6 +994,7 @@ local function OnTargetChanged()
         local instance = instances[i]
         if instance.unit == "target" and instance.container and instance.active then
             instance:Call(instance.container, "UpdateAllAuras")
+            instance:RefreshMirrors()
         end
     end
 end

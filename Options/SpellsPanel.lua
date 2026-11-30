@@ -21,6 +21,7 @@ local LEFT_WIDTH = 280
 local RIGHT_X = 296
 local INNER = 284            -- width of the controls in the right section
 local HALF = 138
+local OPACITY_WIDTH = 120    -- Opacity shares its row with Color and Reset color
 local SUGGESTION_ROWS = 8
 local DEBOUNCE = 0.15
 
@@ -77,6 +78,163 @@ local function Trim(text)
     return (string.gsub(string.gsub(text, "^%s+", ""), "%s+$", ""))
 end
 
+-- Spell suggestions under (or above) an edit box: search by name in
+-- Data/SpellIndex.lua, debounced; arrows move, Enter chooses (through
+-- ChooseCurrent, called by the box's own OnEnterPressed), Escape closes, a
+-- click chooses. `onChoose(result)` gets { id, name, ... }.
+local function NewSuggestions(panel, box, width, above, onChoose)
+    local L = ns.L
+    local s = { results = {}, selected = nil }
+    local frame = CreateFrame("Frame", nil, panel)
+    if above then
+        frame:SetPoint("BOTTOMLEFT", box, "TOPLEFT", 0, 2)
+    else
+        frame:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -2)
+    end
+    frame:SetSize(width, SUGGESTION_ROWS * 22 + 2 + 20)
+    frame:SetFrameLevel(panel:GetFrameLevel() + 40)
+    W.Backdrop(frame, { 0.07, 0.07, 0.09, 0.99 }, W.COLORS.accent)
+    frame:EnableMouse(true)
+    frame:Hide()
+    s.frame = frame
+
+    local function Choose(result)
+        if result then
+            frame:Hide()
+            s.selected = nil
+            onChoose(result)
+        end
+    end
+
+    local list = W.List(frame, width - 2, SUGGESTION_ROWS, 22, function(row, result)
+        -- Icons are loaded only for the rows on screen.
+        row.icon:SetTexture(result.icon ~= 0 and result.icon or 134400)
+        row.text:SetText(result.name)
+        if result.known then
+            row.text:SetTextColor(0.45, 0.95, 0.45)
+        else
+            row.text:SetTextColor(0.92, 0.92, 0.92)
+        end
+        local detail
+        if result.count > 1 then
+            detail = string.format(L["%d IDs"], result.count)
+        elseif result.rank then
+            detail = string.format(L["Rank %d"], result.rank)
+        else
+            detail = ""
+        end
+        if result.known then
+            detail = L["known"] .. (detail ~= "" and ", " .. detail or "")
+        end
+        row.right:SetText(string.format("%s  %d", detail, result.id))
+    end, function(result)
+        Choose(result)
+        box:SetFocus()
+    end)
+    list:SetPoint("TOPLEFT", 1, -1)
+    local status = W.LineLabel(frame, "", "GameFontDisableSmall")
+    status:SetPoint("BOTTOMLEFT", 8, 5)
+    status:SetPoint("BOTTOMRIGHT", -8, 5)
+
+    function s:Hide()
+        frame:Hide()
+        self.selected = nil
+    end
+
+    function s:Run()
+        local text = Trim(box:GetText())
+        if tonumber(text) or #text < SpellSearch.MIN_LENGTH then
+            self:Hide()
+            return
+        end
+        local total
+        self.results, total = SpellSearch.Search(ns.SpellIndex.Get(), text, searchProviders, SpellSearch.LIMIT)
+        self.selected = nil
+        list:SetItems(self.results, nil)
+        if ns.SpellIndex.IsBuilding() then
+            status:SetText(string.format(L["Indexing spells... %d%%"],
+                math.floor(ns.SpellIndex.GetProgress() * 100)))
+        elseif #self.results == 0 then
+            status:SetText(L["No matching spell"])
+        elseif total > #self.results then
+            status:SetText(string.format(L["%d of %d results"], #self.results, total))
+        else
+            status:SetText(string.format(L["%d results"], #self.results))
+        end
+        frame:Show()
+    end
+
+    -- Debounce: one search ~0.15 s after the last keystroke.
+    local lastTyped = 0
+    local function Debounced()
+        if GetTime() - lastTyped >= DEBOUNCE - 0.01 then
+            s:Run()
+        end
+    end
+    function s:Request()
+        lastTyped = GetTime()
+        C_Timer.After(DEBOUNCE, Debounced)
+    end
+
+    -- Selected (or first) result, or nil.
+    function s:Current()
+        return self.results[self.selected or 1]
+    end
+
+    -- Enter with the list open: choose. Returns true when it did.
+    function s:ChooseCurrent()
+        if frame:IsShown() and #self.results > 0 then
+            Choose(self:Current())
+            return true
+        end
+        return false
+    end
+
+    local function Move(delta)
+        if not frame:IsShown() or #s.results == 0 then
+            return
+        end
+        s.selected = math.min(math.max((s.selected or 0) + delta, 1), #s.results)
+        list:SetItems(s.results, s.selected)
+    end
+    box:SetScript("OnArrowPressed", function(_, key)
+        if key == "UP" then
+            Move(-1)
+        elseif key == "DOWN" then
+            Move(1)
+        end
+    end)
+    box.onFocus = function()
+        ns.SpellIndex.Start()
+    end
+    -- Losing focus does not close the list before a click on a row is handled.
+    local function HideIfUnfocused()
+        if not box:HasFocus() then
+            s:Hide()
+        end
+    end
+    box.onBlur = function()
+        C_Timer.After(0.2, HideIfUnfocused)
+    end
+    box:SetScript("OnEscapePressed", function(self)
+        if frame:IsShown() then
+            s:Hide()
+        else
+            self:ClearFocus()
+        end
+    end)
+    if box.SetAltArrowKeyMode then
+        pcall(box.SetAltArrowKeyMode, box, false)
+    end
+    -- Refresh an open list while the index grows.
+    ns.Events:On("GA_SPELL_INDEX_UPDATED", function()
+        if frame:IsShown() then
+            s:Run()
+        end
+    end)
+    return s
+end
+
 function SpellsPanel.Create(parent)
     local L = ns.L
     local panel = CreateFrame("Frame", nil, parent)
@@ -131,139 +289,34 @@ function SpellsPanel.Create(parent)
     end
 
     ----------------------------------------------------------------------
-    -- Suggestions
+    -- Suggestions (the add box)
 
-    local results, selected = {}, nil
-    local suggest = CreateFrame("Frame", nil, panel)
-    suggest:SetPoint("TOPLEFT", c.box, "BOTTOMLEFT", 0, -2)
-    suggest:SetSize(LEFT_WIDTH, SUGGESTION_ROWS * 22 + 2 + 20)
-    suggest:SetFrameLevel(panel:GetFrameLevel() + 40)
-    W.Backdrop(suggest, { 0.07, 0.07, 0.09, 0.99 }, W.COLORS.accent)
-    suggest:EnableMouse(true)
-    suggest:Hide()
-    c.suggest = suggest
-
-    local function Choose(result)
-        if not result then
-            return
-        end
+    local search = NewSuggestions(panel, c.box, LEFT_WIDTH, false, function(result)
         c.box:SetValue(tostring(result.id))
         c.box:SetCursorPosition(#tostring(result.id))
         ShowPreview(result.id)
-        suggest:Hide()
-    end
-
-    c.suggestList = W.List(suggest, LEFT_WIDTH - 2, SUGGESTION_ROWS, 22, function(row, result, index)
-        -- Icons are loaded only for the rows on screen.
-        row.icon:SetTexture(result.icon ~= 0 and result.icon or 134400)
-        row.text:SetText(result.name)
-        if result.known then
-            row.text:SetTextColor(0.45, 0.95, 0.45)
-        else
-            row.text:SetTextColor(0.92, 0.92, 0.92)
-        end
-        local detail
-        if result.count > 1 then
-            detail = string.format(L["%d IDs"], result.count)
-        elseif result.rank then
-            detail = string.format(L["Rank %d"], result.rank)
-        else
-            detail = ""
-        end
-        if result.known then
-            detail = L["known"] .. (detail ~= "" and ", " .. detail or "")
-        end
-        row.right:SetText(string.format("%s  %d", detail, result.id))
-    end, function(result)
-        Choose(result)
-        c.box:SetFocus()
     end)
-    c.suggestList:SetPoint("TOPLEFT", 1, -1)
-    c.suggestStatus = W.LineLabel(suggest, "", "GameFontDisableSmall")
-    c.suggestStatus:SetPoint("BOTTOMLEFT", 8, 5)
-    c.suggestStatus:SetPoint("BOTTOMRIGHT", -8, 5)
-
+    c.suggest = search.frame
     local function HideSuggestions()
-        suggest:Hide()
-        selected = nil
-    end
-    c.HideSuggestions = HideSuggestions
-
-    local function RunSearch()
-        local text = Trim(c.box:GetText())
-        if tonumber(text) or #text < SpellSearch.MIN_LENGTH then
-            HideSuggestions()
-            return
-        end
-        local total
-        results, total = SpellSearch.Search(ns.SpellIndex.Get(), text, searchProviders, SpellSearch.LIMIT)
-        selected = nil
-        c.suggestList:SetItems(results, nil)
-        if ns.SpellIndex.IsBuilding() then
-            c.suggestStatus:SetText(string.format(L["Indexing spells... %d%%"],
-                math.floor(ns.SpellIndex.GetProgress() * 100)))
-        elseif #results == 0 then
-            c.suggestStatus:SetText(L["No matching spell"])
-        elseif total > #results then
-            c.suggestStatus:SetText(string.format(L["%d of %d results"], #results, total))
-        else
-            c.suggestStatus:SetText(string.format(L["%d results"], #results))
-        end
-        suggest:Show()
+        search:Hide()
     end
 
-    -- Debounce: one search ~0.15 s after the last keystroke.
-    local lastTyped = 0
-    local function Debounced()
-        if GetTime() - lastTyped >= DEBOUNCE - 0.01 then
-            RunSearch()
-        end
-    end
-
-    c.box.onFocus = function()
-        ns.SpellIndex.Start()
-    end
     c.box.onLiveChange = function(text)
         text = Trim(text)
         local id = tonumber(text)
         if id then
-            HideSuggestions()
+            search:Hide()
             if not ShowPreview(id) then
                 ShowMessage(L["Unknown spell ID"])
             end
         elseif #text >= SpellSearch.MIN_LENGTH then
             ShowPreview(nil)
-            lastTyped = GetTime()
-            C_Timer.After(DEBOUNCE, Debounced)
+            search:Request()
         else
             ShowPreview(nil)
-            HideSuggestions()
+            search:Hide()
         end
     end
-    -- Losing focus does not close the list before a click on a row is handled.
-    local function HideIfUnfocused()
-        if not c.box:HasFocus() then
-            HideSuggestions()
-        end
-    end
-    c.box.onBlur = function()
-        C_Timer.After(0.2, HideIfUnfocused)
-    end
-
-    local function MoveSelection(delta)
-        if not suggest:IsShown() or #results == 0 then
-            return
-        end
-        selected = math.min(math.max((selected or 0) + delta, 1), #results)
-        c.suggestList:SetItems(results, selected)
-    end
-    c.box:SetScript("OnArrowPressed", function(_, key)
-        if key == "UP" then
-            MoveSelection(-1)
-        elseif key == "DOWN" then
-            MoveSelection(1)
-        end
-    end)
 
     ----------------------------------------------------------------------
     -- Adding
@@ -278,12 +331,13 @@ function SpellsPanel.Create(parent)
             if text == "" then
                 return
             end
-            RunSearch()
-            if #results == 0 then
+            search:Run()
+            local result = search:Current()
+            if not result then
                 ShowMessage(L["No matching spell"])
                 return
             end
-            id = results[selected or 1].id
+            id = result.id
         end
         if not Compat.GetSpellName(id) then
             ShowMessage(L["Unknown spell ID"])
@@ -309,17 +363,8 @@ function SpellsPanel.Create(parent)
     -- Enter: with suggestions open, choose (the selected or first result);
     -- otherwise add. Escape closes the suggestions first.
     c.box:SetScript("OnEnterPressed", function()
-        if suggest:IsShown() and #results > 0 then
-            Choose(results[selected or 1])
-        else
+        if not search:ChooseCurrent() then
             AddFromBox()
-        end
-    end)
-    c.box:SetScript("OnEscapePressed", function(self)
-        if suggest:IsShown() then
-            HideSuggestions()
-        else
-            self:ClearFocus()
         end
     end)
 
@@ -427,9 +472,11 @@ function SpellsPanel.Create(parent)
     c.textSelector = W.Segmented(body, {
         { key = "count", text = L["Stack count"] },
         { key = "time", text = L["Remaining time"] },
+        { key = "glow", text = L["Glow"] },
     }, INNER, function(key)
         textKey = key
         W.ClosePopup()
+        c.ClosePicker()
         panel:SetGrid(grid)
     end)
     c.textSelector:SetPoint("TOPLEFT", c.ranks, "BOTTOMLEFT", 0, -6)
@@ -459,8 +506,12 @@ function SpellsPanel.Create(parent)
 
     c.show = W.Checkbox(body, L["Show"], SetText("show"))
     c.show:SetPoint("TOPLEFT", c.textSelector, "BOTTOMLEFT", 0, -8)
-    c.swatch = W.Swatch(body, 18)
-    c.swatch:SetPoint("TOPLEFT", c.textSelector, "BOTTOMLEFT", HALF + 8, -8)
+    c.colorLabel = W.LineLabel(body, L["Color"], "GameFontNormalSmall")
+    c.colorLabel:SetPoint("LEFT", c.show, "LEFT", HALF + 8, 0)
+    c.swatch = W.Swatch(body, 18, function()
+        c.OpenTextPicker()
+    end)
+    c.swatch:SetPoint("LEFT", c.colorLabel, "RIGHT", 6, 0)
 
     c.font = W.Dropdown(body, L["Font"], HALF, FontOptions(), SetText("font"))
     c.font:SetPoint("TOPLEFT", c.show, "BOTTOMLEFT", 0, -6)
@@ -489,14 +540,260 @@ function SpellsPanel.Create(parent)
     c.decimals = W.Slider(body, L["One decimal below (seconds, 0 = off)"], 0, 30, 1, INNER, SetText("decimalsBelow"))
     c.decimals:SetPoint("TOPLEFT", c.b, "BOTTOMLEFT", 0, -4)
 
+    ----------------------------------------------------------------------
+    -- Glow view (third segment). Only the conditions the grid type offers
+    -- are shown; Logic/Glow.lua decides what is refused.
+
+    local function GlowSettings()
+        return entry and Edit.GetGlow(entry)
+    end
+    local function SetGlow(field)
+        return function(value)
+            local glow = GlowSettings()
+            if glow then
+                glow[field] = value
+                Changed(false)
+                panel:RefreshGlowNote()
+            end
+        end
+    end
+    local function SetGlowColor(field)
+        return function(value)
+            local glow = GlowSettings()
+            if glow then
+                glow.color[field] = value
+                Changed(false)
+            end
+        end
+    end
+
+    c.gEnabled = W.Checkbox(body, L["Glow enabled"], SetGlow("enabled"))
+    c.gEnabled:SetPoint("TOPLEFT", c.textSelector, "BOTTOMLEFT", 0, -8)
+    c.gAlways = W.Checkbox(body, L["Always on"], SetGlow("always"))
+    c.gAlways:SetPoint("TOPLEFT", c.textSelector, "BOTTOMLEFT", HALF + 8, -8)
+
+    c.gStyle = W.Segmented(body, {
+        { key = "proc", text = L["Blizzard proc"] },
+        { key = "pixel", text = L["Pixel outline"] },
+        { key = "halo", text = L["Halo"] },
+    }, INNER, SetGlow("style"))
+    c.gStyle:SetPoint("TOPLEFT", c.gEnabled, "BOTTOMLEFT", 0, -6)
+
+    -- Colour: a swatch opening the game's colour picker (live preview,
+    -- Cancel restores), Reset color, and the opacity slider.
+    local picker = {}
+    local function ClosePicker()
+        if picker.token then
+            picker.token = nil
+            if ColorPickerFrame and ColorPickerFrame:IsShown() then
+                ColorPickerFrame:Hide()
+            end
+        end
+    end
+    c.ClosePicker = ClosePicker
+    local function RestorePickerStrata()
+        if picker.strata and ColorPickerFrame then
+            pcall(ColorPickerFrame.SetFrameStrata, ColorPickerFrame, picker.strata)
+            picker.strata = nil
+        end
+        picker.token = nil
+    end
+    -- color: the saved { r, g, b, a } table to edit; onApply(color) updates
+    -- the view after each change.
+    local function OpenPicker(color, onApply)
+        local frame = ColorPickerFrame
+        if not entry or type(color) ~= "table" or not frame or not frame.SetupColorPickerAndShow then
+            return
+        end
+        ClosePicker()
+        local token = {}
+        local function Apply(r, g, b)
+            -- Only the colour the picker was opened for, while it is open.
+            if picker.token ~= token or type(r) ~= "number" then
+                return
+            end
+            color.r, color.g, color.b = r, g, b
+            onApply(color)
+            Changed(false)
+        end
+        -- Our window is FULLSCREEN, the picker DIALOG: lift it while ours.
+        if not picker.hooked then
+            picker.hooked = true
+            frame:HookScript("OnHide", RestorePickerStrata)
+        end
+        if not picker.strata then
+            picker.strata = frame:GetFrameStrata()
+        end
+        pcall(frame.SetFrameStrata, frame, "FULLSCREEN_DIALOG")
+        picker.token = token
+        frame:SetupColorPickerAndShow({
+            r = color.r, g = color.g, b = color.b,
+            hasOpacity = false,
+            swatchFunc = function()
+                Apply(frame:GetColorRGB())
+            end,
+            cancelFunc = function(previous)
+                if type(previous) == "table" then
+                    Apply(previous.r, previous.g, previous.b)
+                end
+            end,
+        })
+        picker.token = token
+        frame:Raise()
+    end
+
+    -- Colour row: "Color", swatch, Reset color, then a narrower Opacity.
+    c.gColorLabel = W.LineLabel(body, L["Color"], "GameFontNormalSmall")
+    c.gColorLabel:SetPoint("TOPLEFT", c.gStyle, "BOTTOMLEFT", 0, -17)
+    local function GlowPickerApplied(color)
+        c.gSwatch:SetColor(color.r, color.g, color.b, 1)
+    end
+    c.gSwatch = W.Swatch(body, 20, function()
+        local glow = GlowSettings()
+        if glow then
+            OpenPicker(glow.color, GlowPickerApplied)
+        end
+    end)
+
+    -- Text colour swatch (defined earlier) opens the same picker.
+    local function TextPickerApplied(color)
+        c.swatch:SetColor(color.r, color.g, color.b, color.a)
+        c.r:SetValue(color.r)
+        c.g:SetValue(color.g)
+        c.b:SetValue(color.b)
+    end
+    c.OpenTextPicker = function()
+        local text = Text()
+        if text then
+            OpenPicker(text.color, TextPickerApplied)
+        end
+    end
+    c.gSwatch:SetPoint("LEFT", c.gColorLabel, "RIGHT", 6, 0)
+    c.gResetColor = W.Button(body, L["Reset color"], nil, function()
+        if entry then
+            ClosePicker()
+            Edit.ResetGlowColor(entry)
+            Changed(false)
+            panel:SetGrid(grid)
+        end
+    end)
+    c.gResetColor:SetPoint("LEFT", c.gSwatch, "RIGHT", 6, 0)
+    c.gA = W.Slider(body, L["Opacity"], 0, 1, 0.05, OPACITY_WIDTH, SetGlowColor("a"))
+    c.gA:SetPoint("TOPRIGHT", c.gStyle, "BOTTOMRIGHT", 0, -6)
+
+    c.gCombat = W.Segmented(body, {
+        { key = "any", text = L["Any time"] },
+        { key = "combat", text = L["In combat"] },
+        { key = "nocombat", text = L["Out of combat"] },
+    }, INNER, SetGlow("combat"))
+    c.gCombat:SetPoint("TOPLEFT", c.gStyle, "BOTTOMLEFT", 0, -48)
+
+    -- Condition rows, placed by RefreshGlow for the grid type:
+    --   cooldowns:      When ready | Hostile target, then Time left below;
+    --   fixed auras:    Aura active | Aura inactive, then Hostile target;
+    --   compact auras:  Aura active | Hostile target;
+    -- then, on aura grids, the Stacks threshold slider.
+    c.gWhenReady = W.Checkbox(body, L["When ready"], SetGlow("whenReady"))
+    c.gWhenReady:SetPoint("TOPLEFT", c.gCombat, "BOTTOMLEFT", 0, -8)
+    c.gActive = W.Checkbox(body, L["Aura active"], SetGlow("auraActive"))
+    c.gActive:SetPoint("TOPLEFT", c.gCombat, "BOTTOMLEFT", 0, -8)
+    c.gInactive = W.Checkbox(body, L["Aura inactive"], SetGlow("auraInactive"))
+    c.gInactive:SetPoint("TOPLEFT", c.gCombat, "BOTTOMLEFT", HALF + 8, -8)
+    c.gHostile = W.Checkbox(body, L["Hostile target"], SetGlow("hostile"))
+
+    c.gTime = W.Slider(body, L["Time left below"], 0, 60, 1, INNER, function(value)
+        if entry then
+            Edit.SetGlowTime(entry, value)
+            Changed(false)
+            panel:RefreshGlowNote()
+        end
+    end, {
+        format = function(value)
+            if value == 0 then
+                return ns.L["off"]
+            end
+            return string.format(ns.L["%d s"], value)
+        end,
+    })
+    c.gTime:SetPoint("TOPLEFT", c.gWhenReady, "BOTTOMLEFT", 0, -6)
+
+    -- Aura grids: the aura of this entry with at least X applications.
+    c.gStacks = W.Slider(body, L["Stacks threshold"], 0, ns.Glow.STACKS_MAX, 1, INNER, function(value)
+        if entry then
+            Edit.SetGlowStacks(entry, value)
+            Changed(false)
+            panel:RefreshGlowNote()
+        end
+    end, {
+        format = function(value)
+            if value == 0 then
+                return ns.L["off"]
+            end
+            return tostring(value)
+        end,
+    })
+
+    -- Warnings (alert colour) or a hint (dim), re-anchored by RefreshGlow.
+    c.gNote = W.Label(body, "", "GameFontDisableSmall")
+    c.gNote:SetWidth(INNER)
+
     c.empty = W.Label(body, L["Select a spell in the list, or add one."], "GameFontDisable")
     c.empty:SetPoint("TOPLEFT", 0, 0)
     c.empty:SetWidth(INNER)
 
     local entryControls = {
         c.title, c.inactive, c.onlyMine, c.exactID, extraLabel, c.extra, c.ranks, c.textSelector,
-        c.show, c.swatch, c.font, c.size, c.point, c.relPoint, c.x, c.y, c.r, c.g, c.b, c.a, c.decimals,
     }
+    local textControls = {
+        c.show, c.colorLabel, c.swatch, c.font, c.size, c.point, c.relPoint, c.x, c.y, c.r, c.g, c.b, c.a, c.decimals,
+    }
+    local glowControls = {
+        c.gEnabled, c.gAlways, c.gStyle, c.gColorLabel, c.gSwatch, c.gResetColor, c.gA, c.gCombat,
+        c.gWhenReady, c.gActive, c.gInactive, c.gHostile, c.gTime, c.gStacks, c.gNote,
+    }
+
+    local WARNINGS = {
+        alwaysIgnores = "\"Always on\" ignores the other conditions (only the combat setting applies).",
+        inactiveWithActive = "\"Aura inactive\" with \"Aura active\" or \"Stacks threshold\": they are never true together, the glow is off.",
+    }
+    local conflicts, lines = {}, {}
+    -- Conflicts named in the alert colour (updated on every click), or a
+    -- dim hint about what this grid type cannot offer.
+    function panel:RefreshGlowNote()
+        if not entry or not grid then
+            return
+        end
+        local source = grid.source
+        local isFixed = ns.Schema.IsFixed(entry)
+        local glow = Edit.GetGlow(entry)
+        ns.Glow.Conflicts(glow, source, isFixed, conflicts)
+        for i = #lines, 1, -1 do
+            lines[i] = nil
+        end
+        for i = 1, #conflicts do
+            lines[#lines + 1] = L[WARNINGS[conflicts[i]]]
+        end
+        if glow.enabled and not glow.always and ns.Glow.CountConditions(glow, source, isFixed) == 0 then
+            lines[#lines + 1] = L["No condition ticked (In combat / Out of combat only filter): tick \"Always on\" or a condition, the glow is off."]
+        end
+        local text
+        if #lines > 0 then
+            text = table.concat(lines, "\n")
+        elseif source == "cooldown" then
+            text = ""
+        elseif not isFixed then
+            text = L["Compact entries have no icon while the aura is missing: no \"Aura inactive\"."]
+        else
+            text = L["The remaining time of an aura cannot be a condition: it is secret in combat."]
+        end
+        if #lines > 0 then
+            c.gNote:SetTextColor(1, 0.3, 0.3, 1)
+        else
+            local dim = W.COLORS.dim
+            c.gNote:SetTextColor(dim[1], dim[2], dim[3], dim[4])
+        end
+        c.gNote:SetText(text)
+    end
 
     ----------------------------------------------------------------------
 
@@ -515,12 +812,64 @@ function SpellsPanel.Create(parent)
         }
     end
 
+    local function RefreshGlow()
+        local glow = Edit.GetGlow(entry)
+        local source = grid.source
+        local isFixed = ns.Schema.IsFixed(entry)
+        local isCooldown = source == "cooldown"
+        local Glow = ns.Glow
+        c.gEnabled:SetValue(glow.enabled)
+        c.gAlways:SetValue(glow.always)
+        c.gStyle:SetActive(glow.style)
+        c.gSwatch:SetColor(glow.color.r, glow.color.g, glow.color.b, 1)
+        c.gA:SetValue(glow.color.a)
+        c.gCombat:SetActive(glow.combat)
+
+        local showInactive = Glow.IsAvailable("auraInactive", source, isFixed)
+        c.gWhenReady:SetShown(isCooldown)
+        c.gTime:SetShown(isCooldown)
+        c.gActive:SetShown(not isCooldown)
+        c.gInactive:SetShown(showInactive)
+        c.gWhenReady:SetValue(glow.whenReady)
+        c.gTime:SetValue(glow.timeBelow)
+        c.gActive:SetValue(glow.auraActive)
+        c.gInactive:SetValue(glow.auraInactive)
+        c.gHostile:SetValue(glow.hostile)
+
+        -- Hostile target: right of the first row, or alone on the second row
+        -- when "Aura inactive" takes the right of the first.
+        local last
+        c.gHostile:ClearAllPoints()
+        if showInactive then
+            c.gHostile:SetPoint("TOPLEFT", c.gActive, "BOTTOMLEFT", 0, -8)
+            last = c.gHostile
+        else
+            c.gHostile:SetPoint("TOPLEFT", c.gCombat, "BOTTOMLEFT", HALF + 8, -8)
+            last = isCooldown and c.gTime or c.gActive
+        end
+
+        local stacksShown = Glow.IsAvailable("stacks", source, isFixed)
+        c.gStacks:SetShown(stacksShown)
+        c.gStacks:SetValue(glow.stacksMin)
+        c.gStacks:ClearAllPoints()
+        c.gStacks:SetPoint("TOPLEFT", last, "BOTTOMLEFT", 0, -6)
+        c.gNote:ClearAllPoints()
+        c.gNote:SetPoint("TOPLEFT", stacksShown and c.gStacks or last, "BOTTOMLEFT", 0, -6)
+        panel:RefreshGlowNote()
+    end
+
     local function RefreshEntry()
         for i = 1, #entryControls do
             entryControls[i]:SetShown(entry ~= nil)
         end
         c.empty:SetShown(entry == nil)
         if not entry then
+            for i = 1, #textControls do
+                textControls[i]:Hide()
+            end
+            for i = 1, #glowControls do
+                glowControls[i]:Hide()
+            end
             return
         end
         local name = Compat.GetSpellName(entry.spellID) or L["Unknown spell ID"]
@@ -541,6 +890,17 @@ function SpellsPanel.Create(parent)
 
         c.textSelector:SetSegmentText("count", grid.source == "cooldown" and L["Charges"] or L["Stack count"])
         c.textSelector:SetActive(textKey)
+        local isGlow = textKey == "glow"
+        for i = 1, #textControls do
+            textControls[i]:SetShown(not isGlow)
+        end
+        for i = 1, #glowControls do
+            glowControls[i]:SetShown(isGlow)
+        end
+        if isGlow then
+            RefreshGlow()
+            return
+        end
         local text = entry.texts[textKey]
         c.show:SetValue(text.show)
         c.font:SetValue(text.font)
@@ -567,18 +927,19 @@ function SpellsPanel.Create(parent)
         end
         grid = newGrid
         local index = Edit.FindIndex(grid.entries, selectedUID)
-        entry = index and grid.entries[index] or nil
+        local newEntry = index and grid.entries[index] or nil
+        if newEntry ~= entry then
+            -- The colour picker belongs to the spell it was opened for.
+            c.ClosePicker()
+        end
+        entry = newEntry
         c.list:SetItems(grid.entries, index)
         RefreshEntry()
     end
 
-    panel:SetScript("OnHide", HideSuggestions)
-
-    -- Refresh open suggestions while the index grows.
-    ns.Events:On("GA_SPELL_INDEX_UPDATED", function()
-        if suggest:IsShown() then
-            RunSearch()
-        end
+    panel:SetScript("OnHide", function()
+        c.ClosePicker()
+        HideSuggestions()
     end)
 
     panel:Hide()

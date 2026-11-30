@@ -1083,8 +1083,9 @@ end
 ------------------------------------------------------------------------------
 -- Colour swatch
 
-function W.Swatch(parent, size)
-    local frame = CreateFrame("Frame", nil, parent)
+-- Colour square; with `onClick` it is a button (accent border on hover).
+function W.Swatch(parent, size, onClick)
+    local frame = CreateFrame(onClick and "Button" or "Frame", nil, parent)
     frame:SetSize(size or 20, size or 20)
     W.Backdrop(frame, { 0, 0, 0, 1 }, C.border)
     local color = frame:CreateTexture(nil, "ARTWORK")
@@ -1092,6 +1093,11 @@ function W.Swatch(parent, size)
     color:SetPoint("BOTTOMRIGHT", -2, 2)
     function frame:SetColor(r, g, b, a)
         color:SetColorTexture(r, g, b, a)
+    end
+    if onClick then
+        frame:SetScript("OnClick", onClick)
+        frame:SetScript("OnEnter", function(self) SetBorderColor(self, C.accent) end)
+        frame:SetScript("OnLeave", function(self) SetBorderColor(self, C.border) end)
     end
     return frame
 end

@@ -20,7 +20,7 @@ local Schema = ns.Schema
 local DB = ns:NewModule("DB")
 ns.DB = DB
 
-DB.VERSION = 1
+DB.VERSION = 2
 DB.DEFAULT_PROFILE = "Default"
 
 -- migrations[n] converts data from version n - 1 to version n. Data saved
@@ -28,6 +28,31 @@ DB.DEFAULT_PROFILE = "Default"
 DB.migrations = {
     [1] = function(_db)
         -- v0 -> v1: nothing to convert (no data was saved before v0.4).
+    end,
+    [2] = function(db)
+        -- v1 -> v2 (v0.7.0c): the default glow style became "proc". A
+        -- disabled glow still on "pixel" was most likely created by opening
+        -- the Glow view: it takes the new default (once; enabled glows keep
+        -- their style).
+        if type(db.profiles) ~= "table" then
+            return
+        end
+        for _, profile in pairs(db.profiles) do
+            local grids = type(profile) == "table" and profile.grids
+            if type(grids) == "table" then
+                for _, grid in pairs(grids) do
+                    local entries = type(grid) == "table" and grid.entries
+                    if type(entries) == "table" then
+                        for _, entry in pairs(entries) do
+                            local glow = type(entry) == "table" and entry.glow
+                            if type(glow) == "table" and glow.enabled ~= true and glow.style == "pixel" then
+                                glow.style = "proc"
+                            end
+                        end
+                    end
+                end
+            end
+        end
     end,
 }
 

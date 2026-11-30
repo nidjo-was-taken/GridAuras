@@ -57,6 +57,7 @@ function Defaults.NewEntry(uid, spellID)
         onlyMine = true,
         inactive = "hide",
         texts = CopyTable(Defaults.TEXTS),
+        glow = ns.Glow.NewDefault(),
     }
 end
 

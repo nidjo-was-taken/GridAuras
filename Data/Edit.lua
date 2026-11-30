@@ -140,6 +140,44 @@ function Edit.MoveEntry(grid, uid, delta)
 end
 
 ------------------------------------------------------------------------------
+-- Glow
+
+-- Returns the entry's glow table, created (disabled) when missing.
+function Edit.GetGlow(entry)
+    if type(entry.glow) ~= "table" then
+        entry.glow = ns.Glow.NewDefault()
+    end
+    return entry.glow
+end
+
+-- Sets the "Stacks threshold" threshold (integer, 0 = off, clamped to
+-- Glow.STACKS_MAX). Returns true on success.
+function Edit.SetGlowStacks(entry, count)
+    if type(count) ~= "number" or count ~= count then
+        return false
+    end
+    count = math.floor(math.max(0, math.min(ns.Glow.STACKS_MAX, count)) + 0.5)
+    Edit.GetGlow(entry).stacksMin = count
+    return true
+end
+
+-- Colour and opacity back to the default.
+function Edit.ResetGlowColor(entry)
+    local d = ns.Glow.DEFAULT_COLOR
+    Edit.GetGlow(entry).color = { r = d.r, g = d.g, b = d.b, a = d.a }
+end
+
+-- Sets the "time remaining below" threshold in seconds (0 = off, clamped).
+function Edit.SetGlowTime(entry, seconds)
+    if type(seconds) ~= "number" or seconds ~= seconds then
+        return false
+    end
+    seconds = math.max(0, math.min(ns.Glow.TIME_MAX, seconds))
+    Edit.GetGlow(entry).timeBelow = math.floor(seconds * 10 + 0.5) / 10
+    return true
+end
+
+------------------------------------------------------------------------------
 -- ID lists ("1126, 5232 9884")
 
 -- Parses positive integer IDs separated by commas, spaces or semicolons.

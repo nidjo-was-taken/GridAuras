@@ -12,8 +12,14 @@
 -- Timings stay inside duration objects, which go straight to the Cooldown
 -- swipe and to a DurationTextBinding for the remaining-time text.
 
+--
+-- Glows (Render/Glow.lua): a gate frame of ours per button carries the
+-- never-secret conditions and the remaining-time curve as its alpha. The
+-- visual is ours too.
+
 local ADDON, ns = ...
 local Events, Compat, Layout, Ranks = ns.Events, ns.Compat, ns.Layout, ns.Ranks
+local Glow, GlowRender = ns.Glow, ns.GlowRender
 
 local CooldownGrid = ns:NewModule("CooldownGrid")
 ns.CooldownGrid = CooldownGrid
@@ -72,6 +78,17 @@ local function IsTrue(value)
     return not Compat.IsSecret(value) and value == true
 end
 
+local function SetCurveAlpha(button)
+    button.glowGate:SetAlpha(button.glowDuration:EvaluateRemainingDuration(button.glowCurve))
+end
+
+-- Called by GlowRender's throttled OnUpdate while the button is tracked.
+local function EvaluateGlowCurve(button)
+    if not pcall(SetCurveAlpha, button) then
+        button.glowGate:SetAlpha(0)
+    end
+end
+
 local function SetBindingEnabled(button, enabled)
     local binding = button.binding
     if binding then
@@ -126,8 +143,76 @@ function Instance:CreateButton()
 
     button:SetScript("OnEnter", OnEnter)
     button:SetScript("OnLeave", OnLeave)
+    button.glowPlan = {}
+    button.EvaluateGlowCurve = EvaluateGlowCurve
     button:Hide()
     return button
+end
+
+------------------------------------------------------------------------------
+-- Glow
+
+-- Builds the glow of a button from its plan (our own frames only).
+function Instance:ConfigureGlow(button)
+    local plan = button.glowPlan
+    local entry = button.entry
+    button.glowUsable = false
+    if not plan.on then
+        if button.glowGate then
+            button.glowGate:SetAlpha(0)
+            button.glowGate:Hide()
+        end
+        GlowRender.Track(button, false)
+        return
+    end
+    if not button.glowGate then
+        button.glowGate = GlowRender.NewGate(self.holder, self.holder:GetFrameLevel() + 20)
+    end
+    local gate = button.glowGate
+    gate:Show()
+    button.glowVisual = button.glowVisual or GlowRender.NewVisual(gate, false)
+    button.glowVisual:Show()
+    GlowRender.ApplyVisual(button.glowVisual, entry.glow, button, self.metrics.size, self.pixel, false)
+    button.glowUsable = true
+
+    if plan.timeBelow > 0 then
+        button.glowCurve = button.glowCurve or GlowRender.NewCurve()
+        GlowRender.SetCurveThreshold(button.glowCurve, plan.timeBelow)
+    end
+end
+
+-- Applies the conditions (no allocation): gate alpha 0, 1 or the curve.
+function Instance:UpdateGlow(button)
+    local gate = button.glowGate
+    if not gate then
+        return
+    end
+    local plan = button.glowPlan
+    local State = ns.State
+    local open = plan.on and button.glowUsable and button.visible and self.active
+        and Glow.StaticGate(plan, State.inCombat, State.hostileTarget, ns.Holder.unlocked)
+    local state = open and Glow.CooldownState(plan, button.onCooldown) or Glow.OFF
+    if state == Glow.CURVE and not (button.glowCurve and button.glowDuration) then
+        state = Glow.OFF
+    end
+    if state == Glow.CURVE then
+        GlowRender.Track(button, true)
+        EvaluateGlowCurve(button)
+    else
+        GlowRender.Track(button, false)
+        gate:SetAlpha(state == Glow.ON and 1 or 0)
+    end
+end
+
+function Instance:UpdateGlows()
+    for i = 1, self.buttonCount do
+        self:UpdateGlow(self.buttons[i])
+    end
+end
+
+function Instance:OnStateChanged()
+    self:ApplyVisibility()
+    self:UpdateGlows()
 end
 
 -- Mouse: motion only (tooltips) so clicks pass through; nothing while
@@ -180,6 +265,9 @@ function Instance:ConfigureButton(button, entry)
 
     button.visible = nil
     self:ApplyMouse(button)
+
+    Glow.Resolve(entry.glow, "cooldown", ns.Schema.IsFixed(entry), button.glowPlan)
+    self:ConfigureGlow(button)
 end
 
 -- Updates one button. Returns true when its visibility changed.
@@ -241,11 +329,12 @@ function Instance:UpdateButton(button)
     button:SetAlpha(dimmed and (self.grid.dimAlpha or 0.35) or 1)
 
     local visible = button.valid and (ns.Holder.unlocked or not ready or ns.Schema.IsFixed(entry))
-    if visible ~= button.visible then
-        button.visible = visible
-        return true
-    end
-    return false
+    local changed = visible ~= button.visible
+    button.visible = visible
+    button.onCooldown = onCooldown
+    button.glowDuration = onCooldown and duration or nil
+    self:UpdateGlow(button)
+    return changed
 end
 
 function Instance:ApplyLayout()
@@ -360,6 +449,8 @@ function Instance:Build(grid)
     for i = #entries + 1, self.buttonCount do
         buttons[i].entry = nil
         buttons[i]:Hide()
+        buttons[i].glowPlan.on = false
+        self:ConfigureGlow(buttons[i])
     end
     self.buttonCount = #entries
 
@@ -392,6 +483,9 @@ function Instance:GetStatusLines()
             local known = Compat.IsSpellKnown(button.queryID) and L["yes"] or L["no"]
             lines[#lines + 1] = string.format(L["  %d. %s (%d) -> using %s, known: %s, ranks: %s"],
                 i, name, entry.spellID, used, known, Ranks.FormatList(button.family, 15))
+            if entry.glow and entry.glow.enabled then
+                lines[#lines + 1] = GlowRender.StatusLine(button.glowPlan, button.glowUsable == true, nil)
+            end
         else
             lines[#lines + 1] = string.format(L["  %d. unknown spell ID %d"], i, entry.spellID)
         end
@@ -424,6 +518,6 @@ function CooldownGrid:OnEnable()
     Events:On("SPELL_UPDATE_COOLDOWN", requestUpdate.Request)
     Events:On("SPELL_UPDATE_CHARGES", requestUpdate.Request)
     Events:On("PLAYER_ENTERING_WORLD", requestUpdate.Request)
-    Events:On("GA_STATE_CHANGED", ForEach("ApplyVisibility"))
+    Events:On("GA_STATE_CHANGED", ForEach("OnStateChanged"))
     Events:On("GA_LOCK_CHANGED", ForEach("OnLockChanged"))
 end

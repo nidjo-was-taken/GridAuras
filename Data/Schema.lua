@@ -145,6 +145,7 @@ function Schema.SanitizeEntry(entry, source)
         extraIDs = extra,
         onlyMine = (source == "debuff") or Boolean(entry.onlyMine, true),
         inactive = OneOf(entry.inactive, Schema.INACTIVE, "hide"),
+        glow = ns.Glow.Sanitize(entry.glow),
         texts = {
             count = Schema.SanitizeText(texts.count, Defaults.TEXTS.count, false),
             time = Schema.SanitizeText(texts.time, Defaults.TEXTS.time, true),

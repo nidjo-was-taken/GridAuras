@@ -20,6 +20,7 @@ ns.State = State
 
 State.inCombat = false
 State.hasTarget = false
+State.hostileTarget = false
 State.aurasSecret = false
 State.cooldownsSecret = false
 
@@ -45,17 +46,33 @@ local function ReadTarget()
     return exists == true or exists == 1
 end
 
+-- UnitCanAttack is not secret in combat (checked in game); a secret value
+-- would count as "not hostile" (the glow condition stays off).
+local function ReadHostile()
+    if not UnitCanAttack then
+        return false
+    end
+    local ok, value = pcall(UnitCanAttack, "player", "target")
+    if not ok or ns.Compat.IsSecret(value) then
+        return false
+    end
+    return value == true or value == 1
+end
+
 -- Re-reads every flag. Returns true when something changed.
 local function ReadAll()
     local aurasSecret = ReadFlag(C_Secrets, "ShouldAurasBeSecret")
     local cooldownsSecret = ReadFlag(C_Secrets, "ShouldCooldownsBeSecret")
     local hasTarget = ReadTarget()
+    local hostileTarget = hasTarget and ReadHostile()
     local changed = aurasSecret ~= State.aurasSecret
         or cooldownsSecret ~= State.cooldownsSecret
         or hasTarget ~= State.hasTarget
+        or hostileTarget ~= State.hostileTarget
     State.aurasSecret = aurasSecret
     State.cooldownsSecret = cooldownsSecret
     State.hasTarget = hasTarget
+    State.hostileTarget = hostileTarget
     return changed
 end
 
@@ -92,6 +109,13 @@ local function OnTargetChanged()
     end
 end
 
+-- The target can turn hostile without changing (duels, faction changes).
+local function OnUnitFaction(_, unit)
+    if unit == "target" or unit == "player" then
+        OnTargetChanged()
+    end
+end
+
 function State:OnEnable()
     -- At login or /reload in combat, PLAYER_REGEN_DISABLED has already fired.
     local ok, locked = pcall(InCombatLockdown)
@@ -101,6 +125,7 @@ function State:OnEnable()
     Events:On("PLAYER_REGEN_DISABLED", OnRegenDisabled)
     Events:On("PLAYER_REGEN_ENABLED", OnRegenEnabled)
     Events:On("PLAYER_TARGET_CHANGED", OnTargetChanged)
+    Events:On("UNIT_FACTION", OnUnitFaction)
     Events:On("PLAYER_ENTERING_WORLD", OnRestrictionEvent)
     -- These may not exist on every client; Events:On refuses unknown events.
     Events:On("ADDON_RESTRICTION_STATE_CHANGED", OnRestrictionEvent)
