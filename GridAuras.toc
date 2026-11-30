@@ -1,0 +1,37 @@
+## Interface: 16001
+## Title: GridAuras
+## Notes: Tracked buffs, target debuffs and cooldowns as icons in grids.
+## Author: Nidjo
+## Version: 0.5.6
+## X-License: GPL-2.0-only
+## SavedVariables: GridAurasDB
+
+Core\Core.lua
+Locales\enUS.lua
+Core\Events.lua
+Core\State.lua
+Logic\Visibility.lua
+Logic\Layout.lua
+Logic\Position.lua
+Logic\Ranks.lua
+Logic\RankScan.lua
+Logic\SpellSearch.lua
+Data\Defaults.lua
+Data\Schema.lua
+Data\Edit.lua
+Data\Spellbook.lua
+Data\DB.lua
+Data\RankCache.lua
+Data\SpellIndex.lua
+Render\IconStyle.lua
+Render\Holder.lua
+Render\CooldownGrid.lua
+Render\AuraGrid.lua
+Render\Grids.lua
+Options\Widgets.lua
+Options\GridPanel.lua
+Options\SpellsPanel.lua
+Options\Window.lua
+Options\PositionPopup.lua
+Options\Settings.lua
+Slash.lua

@@ -1,0 +1,432 @@
+-- GridAuras
+-- Copyright (C) 2026 Nidjo
+-- SPDX-License-Identifier: GPL-2.0-only
+-- This program is free software; you can redistribute it and/or modify it
+-- under the terms of the GNU General Public License version 2. See LICENSE.
+
+-- Options window: "Grids" section on the left (list, new grid, reorder,
+-- delete), tab section on the right ("Layout" = Options/GridPanel.lua,
+-- "Spells" = Options/SpellsPanel.lua), footer (unlock, rank scan status,
+-- combat notice).
+--
+-- Changes apply live: every edit calls Window.Changed(), which asks the grid
+-- manager for a (coalesced) rebuild. Aura grids queue changes made in combat;
+-- the footer says so. The window is built on first open.
+
+local ADDON, ns = ...
+local Events, W, Edit = ns.Events, ns.Widgets, ns.Edit
+
+local Window = ns:NewModule("Options")
+ns.Options = Window
+
+local WIDTH, HEIGHT = 960, 680
+local LIST_WIDTH, LIST_ROWS, ROW_HEIGHT = 260, 16, 22
+local SECTION_TOP = -40
+local SECTION_BOTTOM = 62          -- footer height
+
+local frame
+local gridList
+local tabBar
+local panels = {}
+local state = { gridUID = nil, tab = "layout" }
+local notice, rankStatus, unlockButton
+
+local function SourceLabel(source)
+    local L = ns.L
+    if source == "buff" then
+        return L["Buffs"]
+    elseif source == "debuff" then
+        return L["Target debuffs"]
+    end
+    return L["Cooldowns"]
+end
+Window.SourceLabel = SourceLabel
+
+local function Profile()
+    return ns.DB.profile
+end
+
+function Window.GetSelectedGrid()
+    local profile = Profile()
+    if not profile then
+        return nil
+    end
+    local index = Edit.FindIndex(profile.grids, state.gridUID)
+    if not index and profile.grids[1] then
+        state.gridUID = profile.grids[1].uid
+        index = 1
+    end
+    return index and profile.grids[index], index
+end
+
+-- Called by the panels after every edit. `structural` = entries or grids
+-- added/removed (the rank scan and the lists need a refresh too).
+function Window.Changed(structural)
+    ns.Grids.Refresh()
+    if structural then
+        ns.RankCache.Start(false)
+        Window.Refresh()
+    end
+end
+
+function Window.IsShown()
+    return frame ~= nil and frame:IsShown()
+end
+
+------------------------------------------------------------------------------
+-- Refresh
+
+local function RefreshGridList()
+    local profile = Profile()
+    local _, index = Window.GetSelectedGrid()
+    gridList:SetItems(profile and profile.grids or {}, index)
+end
+
+local function RefreshTabs()
+    tabBar:SetActive(state.tab)
+    local grid = Window.GetSelectedGrid()
+    for key, panel in pairs(panels) do
+        panel:SetShown(key == state.tab and grid ~= nil)
+        if key == state.tab and grid then
+            panel:SetGrid(grid)
+        end
+    end
+end
+
+local function RefreshNotice()
+    local L = ns.L
+    if ns.State.inCombat or ns.State.aurasSecret then
+        notice:SetText(L["In combat: buff and debuff grid changes apply after combat."])
+    else
+        notice:SetText("")
+    end
+    local unlocked = ns.Holder.unlocked
+    unlockButton:SetText(unlocked and L["Lock grids"] or L["Unlock grids"])
+    unlockButton:SetActive(unlocked)
+end
+
+function Window.Refresh()
+    if not frame or not frame:IsShown() then
+        return
+    end
+    RefreshGridList()
+    RefreshTabs()
+    RefreshNotice()
+end
+
+local function RefreshRankStatus()
+    local L = ns.L
+    local progress, full = ns.RankCache.GetProgress()
+    if progress then
+        rankStatus:SetText(string.format(L["Scanning spell IDs... %d (%s)"], progress,
+            full and L["full range"] or L["known ranges"]))
+        return
+    end
+    local result = ns.RankCache.lastResult
+    if result then
+        rankStatus:SetText(string.format(L["Last scan: %d spell IDs for %d names, %.1f s."],
+            result.ids, result.names, result.seconds))
+    else
+        local build, runs = ns.RankCache.GetSavedInfo()
+        rankStatus:SetText(build and string.format(L["Saved rank data: %d ID ranges."], runs) or "")
+    end
+end
+
+------------------------------------------------------------------------------
+-- Build
+
+local function RenderGridRow(row, grid)
+    row.icon:SetTexture(nil)
+    row.icon:SetWidth(1)
+    row.text:SetText(grid.name)
+    row.right:SetText(string.format("%s, %d", SourceLabel(grid.source), #grid.entries))
+    if grid.enabled == false then
+        row.text:SetTextColor(0.5, 0.5, 0.5)
+    else
+        row.text:SetTextColor(0.92, 0.92, 0.92)
+    end
+end
+
+local function AddGrid(source)
+    local grid = Edit.AddGrid(Profile(), source, SourceLabel(source))
+    if not grid then
+        ns:Print(ns.L["Too many grids."])
+        return
+    end
+    state.gridUID = grid.uid
+    Window.Changed(true)
+end
+
+local function MoveSelected(delta)
+    local grid = Window.GetSelectedGrid()
+    if grid then
+        Edit.MoveGrid(Profile(), grid.uid, delta)
+        Window.Changed(true)
+    end
+end
+
+local function DeleteSelected()
+    local grid = Window.GetSelectedGrid()
+    if grid then
+        Edit.DeleteGrid(Profile(), grid.uid)
+        state.gridUID = nil
+        Window.Changed(true)
+    end
+end
+
+local function SelectTab(key)
+    state.tab = key
+    W.ClosePopup()
+    RefreshTabs()
+end
+
+local function BuildGridsSection(L)
+    local section = W.Section(frame, L["Grids"])
+    section:SetPoint("TOPLEFT", 12, SECTION_TOP)
+    section:SetPoint("BOTTOMLEFT", 12, SECTION_BOTTOM)
+    section:SetWidth(LIST_WIDTH + 24)
+
+    gridList = W.List(section, LIST_WIDTH, LIST_ROWS, ROW_HEIGHT, RenderGridRow, function(grid)
+        state.gridUID = grid.uid
+        W.ClosePopup()
+        Window.Refresh()
+    end)
+    gridList:SetPoint("TOPLEFT", 12, -30)
+
+    local newTitle = W.LineLabel(section, L["New grid"], "GameFontNormalSmall")
+    newTitle:SetPoint("TOPLEFT", gridList, "BOTTOMLEFT", 0, -12)
+    local third = (LIST_WIDTH - 8) / 3
+    local addBuff = W.Button(section, L["Buffs"], third, function() AddGrid("buff") end)
+    addBuff:SetPoint("TOPLEFT", newTitle, "BOTTOMLEFT", 0, -6)
+    local addDebuff = W.Button(section, L["Debuffs"], third, function() AddGrid("debuff") end)
+    addDebuff:SetPoint("LEFT", addBuff, "RIGHT", 4, 0)
+    local addCooldown = W.Button(section, L["Cooldowns"], third, function() AddGrid("cooldown") end)
+    addCooldown:SetPoint("LEFT", addDebuff, "RIGHT", 4, 0)
+
+    local orderTitle = W.LineLabel(section, L["Selected grid"], "GameFontNormalSmall")
+    orderTitle:SetPoint("TOPLEFT", addBuff, "BOTTOMLEFT", 0, -14)
+    local up = W.Button(section, L["Up"], 60, function() MoveSelected(-1) end)
+    up:SetPoint("TOPLEFT", orderTitle, "BOTTOMLEFT", 0, -6)
+    local down = W.Button(section, L["Down"], 60, function() MoveSelected(1) end)
+    down:SetPoint("LEFT", up, "RIGHT", 4, 0)
+    -- Delete sits apart from Up / Down, right-aligned with the list.
+    local delete = W.ConfirmButton(section, L["Delete"], 84, DeleteSelected)
+    delete:SetPoint("TOP", up, "TOP", 0, 0)
+    delete:SetPoint("RIGHT", gridList, "RIGHT", 0, 0)
+end
+
+local function BuildContentSection(L)
+    local section = W.Section(frame, nil)
+    section:SetPoint("TOPLEFT", 12 + LIST_WIDTH + 24 + 10, SECTION_TOP)
+    section:SetPoint("BOTTOMRIGHT", -12, SECTION_BOTTOM)
+
+    tabBar = W.TabBar(section, {
+        { key = "layout", text = L["Layout"] },
+        { key = "spells", text = L["Spells"] },
+    }, SelectTab)
+    tabBar:SetPoint("TOPLEFT", 10, -6)
+    tabBar:SetPoint("TOPRIGHT", -10, -6)
+
+    local content = CreateFrame("Frame", nil, section)
+    content:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 4, -12)
+    content:SetPoint("BOTTOMRIGHT", -14, 12)
+
+    panels.layout = ns.OptionsGridPanel.Create(content)
+    panels.spells = ns.OptionsSpellsPanel.Create(content)
+    for _, panel in pairs(panels) do
+        panel:SetAllPoints(content)
+    end
+end
+
+local function BuildFooter(L)
+    local line = W.Separator(frame)
+    line:SetPoint("BOTTOMLEFT", 12, SECTION_BOTTOM - 10)
+    line:SetPoint("BOTTOMRIGHT", -12, SECTION_BOTTOM - 10)
+
+    unlockButton = W.Button(frame, L["Unlock grids"], 110, function()
+        if not ns.Holder.SetUnlocked(not ns.Holder.unlocked) then
+            ns:Print(L["Cannot unlock grids in combat."])
+        elseif ns.Holder.unlocked then
+            ns:Print(L["Grids unlocked. Drag them with the left mouse button, or right-click one to type its position."])
+        end
+        RefreshNotice()
+    end)
+    unlockButton:SetPoint("BOTTOMLEFT", 12, 14)
+    local scan = W.Button(frame, L["Find all ranks"], 110, function()
+        ns.RankCache.Start(true)
+        RefreshRankStatus()
+    end)
+    scan:SetPoint("LEFT", unlockButton, "RIGHT", 8, 0)
+
+    -- Two lines next to the buttons: rank scan status, then combat notice.
+    rankStatus = W.LineLabel(frame, "", "GameFontDisableSmall")
+    rankStatus:SetPoint("TOPLEFT", scan, "TOPRIGHT", 12, 1)
+    rankStatus:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
+    notice = W.LineLabel(frame, "", "GameFontRedSmall")
+    notice:SetPoint("BOTTOMLEFT", scan, "BOTTOMRIGHT", 12, -1)
+    notice:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
+end
+
+local function Build()
+    local L = ns.L
+    frame = CreateFrame("Frame", nil, UIParent)
+    frame:SetSize(WIDTH, HEIGHT)
+    frame:SetPoint("CENTER")
+    frame:SetFrameStrata("FULLSCREEN")
+    frame:SetToplevel(true)
+    frame:SetClampedToScreen(true)
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    W.Backdrop(frame, W.COLORS.window, W.COLORS.border)
+    frame:Hide()
+
+    -- No keyboard capture (Escape): it could block movement keys in combat,
+    -- and UISpecialFrames needs a global frame name. The X button closes.
+    local title = W.LineLabel(frame, string.format(L["GridAuras %s"], ns.VERSION), "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 14, -12)
+
+    -- Close button and window scale slider: a child of the window (scaled
+    -- with it, raised with it, below the dropdown popups which use a higher
+    -- strata) at a fixed level above the window content.
+    local controls = CreateFrame("Frame", nil, frame)
+    controls:SetSize(260, 30)
+    controls:SetFrameLevel(frame:GetFrameLevel() + 50)
+    if controls.SetFixedFrameLevel then
+        controls:SetFixedFrameLevel(true)
+    end
+    controls:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    local close = W.CloseButton(controls, function() frame:Hide() end)
+    close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -6, -6)
+    local scaleSlider = W.Slider(controls, L["Window scale"], 25, 300, 5, 260, function(percent)
+        Window.SetScale(percent / 100)
+    end, {
+        compact = true,      -- one line: label, 90 px bar, value
+        deferDrag = true,    -- the slider moves with the window: apply on release
+        format = function(value) return string.format("%d%%", value) end,
+    })
+    scaleSlider:SetPoint("RIGHT", close, "LEFT", -10, 0)
+    controls.slider = scaleSlider
+    frame.controls = controls
+
+    frame:SetScript("OnHide", function()
+        W.ClosePopup()
+        Events:Fire("GA_OPTIONS_HIDDEN")
+    end)
+
+    BuildGridsSection(L)
+    BuildContentSection(L)
+    BuildFooter(L)
+
+    -- Rank scan status, polled only while the window is open.
+    local elapsed = 0
+    frame:SetScript("OnUpdate", function(_, delta)
+        elapsed = elapsed + delta
+        if elapsed >= 0.25 then
+            elapsed = 0
+            RefreshRankStatus()
+        end
+    end)
+end
+
+-- Window scale (account-wide, GridAurasDB.global.windowScale), bounded on read.
+local MIN_SCALE, MAX_SCALE = 0.25, 3
+
+function Window.GetScale()
+    local global = ns.DB.db and ns.DB.db.global
+    local value = global and global.windowScale
+    if type(value) ~= "number" or value ~= value then
+        return 1
+    end
+    return math.min(math.max(value, MIN_SCALE), MAX_SCALE)
+end
+
+-- Moves the window so its top-right corner is on screen (after a scale
+-- change or on opening). Measures are checked: the clamp alone may only
+-- apply while the window is dragged.
+function Window.KeepCornerOnScreen()
+    if not frame then
+        return
+    end
+    local ok, right, top, scale = pcall(function()
+        return frame:GetRight(), frame:GetTop(), frame:GetEffectiveScale()
+    end)
+    local okParent, width, height, parentScale = pcall(function()
+        return UIParent:GetWidth(), UIParent:GetHeight(), UIParent:GetEffectiveScale()
+    end)
+    if not (ok and okParent) then
+        return
+    end
+    for _, v in ipairs({ right, top, scale, width, height, parentScale }) do
+        if type(v) ~= "number" or v ~= v then
+            return
+        end
+    end
+    if scale <= 0 or parentScale <= 0 then
+        return
+    end
+    -- Screen size in the window's own units.
+    local ratio = parentScale / scale
+    local maxRight, maxTop = width * ratio, height * ratio
+    local newRight = math.min(math.max(right, 240), maxRight)
+    local newTop = math.min(math.max(top, 32), maxTop)
+    if newRight ~= right or newTop ~= top then
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", newRight, newTop)
+    end
+end
+
+function Window.SetScale(scale)
+    if type(scale) ~= "number" or scale ~= scale then
+        scale = 1
+    end
+    scale = math.min(math.max(scale, MIN_SCALE), MAX_SCALE)
+    if ns.DB.db and ns.DB.db.global then
+        ns.DB.db.global.windowScale = scale
+    end
+    W.ClosePopup()
+    if frame then
+        frame:SetScale(scale)
+        frame.controls.slider:SetValue(math.floor(scale * 100 + 0.5))
+        Window.KeepCornerOnScreen()
+    end
+end
+
+function Window.Open()
+    if not frame then
+        Build()
+        Window.SetScale(Window.GetScale())
+    end
+    frame:Show()
+    Window.KeepCornerOnScreen()
+    Window.Refresh()
+    RefreshRankStatus()
+end
+
+function Window.Toggle()
+    if frame and frame:IsShown() then
+        frame:Hide()
+    else
+        Window.Open()
+    end
+end
+
+local function OnExternalChange()
+    if frame and frame:IsShown() then
+        RefreshNotice()
+    end
+end
+
+local function OnRanksUpdated()
+    if frame and frame:IsShown() then
+        RefreshTabs()
+    end
+end
+
+function Window:OnEnable()
+    Events:On("GA_STATE_CHANGED", OnExternalChange)
+    Events:On("GA_LOCK_CHANGED", OnExternalChange)
+    Events:On("GA_RANKS_UPDATED", OnRanksUpdated)
+end
