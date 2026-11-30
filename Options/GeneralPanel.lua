@@ -8,7 +8,7 @@
 -- like the Profiles view): font and text size of the options window, its
 -- menus, the spell suggestions and the X / Y popup. Account settings
 -- (GridAurasDB.global.optionsFont / optionsFontSize), applied live by
--- ns.Options.ApplyFont().
+-- ns.Options.ApplyFont(). Also the minimap button checkbox.
 
 local ADDON, ns = ...
 local W = ns.Widgets
@@ -78,10 +78,21 @@ function GeneralPanel.Create(parent)
     status:SetPoint("TOPLEFT", reset, "BOTTOMLEFT", 0, -10)
     status:SetPoint("RIGHT", section, "RIGHT", -12, 0)
 
+    -- Room is kept for the status line above (empty most of the time).
+    local line = W.Separator(section)
+    line:SetPoint("TOPLEFT", reset, "BOTTOMLEFT", 0, -36)
+    line:SetPoint("RIGHT", section, "RIGHT", -12, 0)
+
+    local minimap = W.Checkbox(section, L["Show minimap button"], function(checked)
+        ns.MinimapButton.SetShown(checked)
+    end)
+    minimap:SetPoint("TOPLEFT", line, "BOTTOMLEFT", 0, -12)
+
     function panel:Refresh()
         local key, value = Schema.ReadOptionsFont(Global())
         font:SetValue(key)
         size:SetValue(value)
+        minimap:SetValue(ns.MinimapButton.IsShownSetting())
     end
 
     return panel

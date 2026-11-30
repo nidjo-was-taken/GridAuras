@@ -6,7 +6,7 @@
 
 -- Profiles view of the options window (replaces the Grids and tab sections):
 -- profile list (use, delete), name field (new, copy, rename), export and
--- import strings, minimap button checkbox. Data changes go through ns.DB;
+-- import strings. Data changes go through ns.DB;
 -- switching, deleting and importing are refused in combat or while auras
 -- are secret, with the reason shown on the spot.
 
@@ -87,11 +87,6 @@ function ProfilesPanel.Create(parent)
     end)
     delete:SetPoint("TOP", use, "TOP", 0, 0)
     delete:SetPoint("RIGHT", list, "RIGHT", 0, 0)
-
-    local minimap = W.Checkbox(left, L["Show minimap button"], function(checked)
-        ns.MinimapButton.SetShown(checked)
-    end)
-    minimap:SetPoint("BOTTOMLEFT", 12, 12)
 
     ------------------------------------------------------------------
     -- Right: actions, export, import
@@ -225,7 +220,6 @@ function ProfilesPanel.Create(parent)
         use:SetEnabledState(selected ~= DB.profileName)
         delete:SetEnabledState(not locked)
         rename:SetEnabledState(not locked)
-        minimap:SetValue(ns.MinimapButton.IsShownSetting())
     end
 
     -- Reopening the view: clear the messages, keep the strings.
