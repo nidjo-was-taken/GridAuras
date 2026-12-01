@@ -48,10 +48,72 @@ local function Try(object, method, ...)
     end
 end
 
--- Creates a seconds formatter for remaining-time text. With decimalsBelow > 0
--- values below that many seconds show one decimal (e.g. "3.4").
--- Returns nil when the API is missing.
+-- Remaining-time format through a numeric rule formatter [src: Forever
+-- NumericRuleFormatter docs]: "9", "45" without unit below one minute, one
+-- decimal below decimalsBelow seconds ("3.4"), then "1m", "1h", "1d". The engine formats the (possibly
+-- secret) value; Lua never reads it. Built once per (re)style, not per frame.
+-- Returns nil when the API or the rounding enum is missing.
+local function NewRuleTimeFormatter(decimalsBelow)
+    if not (C_StringUtil and C_StringUtil.CreateNumericRuleFormatter) then
+        return nil
+    end
+    local rounding = Enum and Enum.NumericRuleFormatRounding
+    local down = rounding and rounding.Down
+    if down == nil then
+        return nil
+    end
+    local ok, formatter = pcall(C_StringUtil.CreateNumericRuleFormatter)
+    if not ok or not formatter or not formatter.AddBreakpoint then
+        return nil
+    end
+    local function Add(breakpoint)
+        local added = pcall(formatter.AddBreakpoint, formatter, breakpoint)
+        return added
+    end
+    local decimals = type(decimalsBelow) == "number" and decimalsBelow > 0
+    local secondsFrom = 0
+    if decimals then
+        secondsFrom = math.min(decimalsBelow, 60)
+        if not Add({ threshold = 0, format = "%.1f" }) then
+            return nil
+        end
+    end
+    if secondsFrom < 60 then
+        if not Add({ threshold = secondsFrom, step = 1, rounding = down, format = "%d" }) then
+            return nil
+        end
+    end
+    -- From one minute: one unit, truncated, as before v0.7.1e ("1m", "1h", "1d").
+    local L = ns.L
+    if not Add({
+        threshold = 60, step = 1, rounding = down, format = L["%dm"],
+        components = { { div = 60, step = 1, rounding = down } },
+    }) then
+        return nil
+    end
+    if not Add({
+        threshold = 3600, step = 1, rounding = down, format = L["%dh"],
+        components = { { div = 3600, step = 1, rounding = down } },
+    }) then
+        return nil
+    end
+    if not Add({
+        threshold = 86400, step = 1, rounding = down, format = L["%dd"],
+        components = { { div = 86400, step = 1, rounding = down } },
+    }) then
+        return nil
+    end
+    return formatter
+end
+
+-- Creates the remaining-time formatter: the unit-less rule formatter above,
+-- else (API missing) a seconds formatter with one-letter units.
+-- Returns nil when both APIs are missing.
 function IconStyle.NewTimeFormatter(decimalsBelow)
+    local rule = NewRuleTimeFormatter(decimalsBelow)
+    if rule then
+        return rule
+    end
     if not (C_StringUtil and C_StringUtil.CreateSecondsFormatter) then
         return nil
     end
@@ -99,6 +161,17 @@ local ACTION_COOLDOWN_INSET = 3 / 45
 -- icon, centred on it (ActionButtonTemplate: Anchor CENTER on the icon).
 local ACTION_MASK_SCALE = 45 / 30
 local DEBUFF_BORDER_SCALE = 40 / 30
+
+-- Margin between the cell edge and the area that the icon of `style`
+-- covers in every pixel. Blizzard: the masked icon and the bronze frame
+-- leave the corners of the cell open, so inner visuals stay inside the
+-- frame (the cooldown inset of ActionButtonTemplate). Flat: 0.
+function IconStyle.InnerInset(style, size)
+    if style == "blizzard" and type(size) == "number" then
+        return size * ACTION_COOLDOWN_INSET
+    end
+    return 0
+end
 
 -- Size of one physical pixel in `frame` units.
 function IconStyle.PixelSize(frame)

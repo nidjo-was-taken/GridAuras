@@ -14,7 +14,7 @@
 -- "Always on" ignores every condition except the combat setting. The combat
 -- setting (In combat / Out of combat) is only a filter: alone it never
 -- turns a glow on.
--- "Stacks threshold X" implies "Aura active": the native button shows the
+-- "Stack threshold X" implies "Aura active": the native button shows the
 -- visual only while its aura has X applications or more.
 --
 -- Conditions that depend on secret data are not evaluated here: the render
@@ -39,6 +39,9 @@ Glow.DEFAULT_COLOR = { r = 1, g = 0.82, b = 0.2, a = 1 }
 local COOLDOWN_CONDITIONS = { whenReady = true, timeBelow = true, hostile = true, combat = true }
 local AURA_CONDITIONS = { auraActive = true, auraInactive = true, stacks = true, hostile = true, combat = true }
 local FIXED_ONLY = { auraInactive = true }
+-- "Show when missing" entries: the icon exists only while the aura is
+-- missing, so the aura conditions never apply (kept in the settings).
+local MISSING_CONDITIONS = { hostile = true, combat = true }
 
 -- Conflict keys (Conflicts); the ones in REFUSED turn the glow off.
 Glow.REFUSED = { inactiveWithActive = true }
@@ -123,10 +126,22 @@ function Glow.Sanitize(glow)
     return result
 end
 
+-- Entry kind: `isFixed` is true (fixed), false (compact) or "missing" (a
+-- fixed "Show when missing" entry, aura grids only; Schema.GlowKind).
+local function Kind(isFixed, source)
+    if isFixed == "missing" and source ~= "cooldown" then
+        return "missing"
+    end
+    return isFixed == true or isFixed == "missing"
+end
+
 -- True when `condition` can be used on an entry of this grid type.
 function Glow.IsAvailable(condition, source, isFixed)
     if source == "cooldown" then
         return COOLDOWN_CONDITIONS[condition] == true
+    end
+    if isFixed == "missing" then
+        return MISSING_CONDITIONS[condition] == true
     end
     if not AURA_CONDITIONS[condition] then
         return false
@@ -178,7 +193,7 @@ function Glow.Conflicts(glow, source, isFixed, out)
     if type(glow) ~= "table" then
         return out
     end
-    isFixed = isFixed == true
+    isFixed = Kind(isFixed, source)
     if glow.always == true then
         if Glow.CountConditions(glow, source, isFixed) > 0 then
             out[#out + 1] = "alwaysIgnores"
@@ -199,8 +214,9 @@ local scratchConflicts = {}
 --   out.refused   nil, "none" (no condition ticked) or the first refusing
 --                 conflict key;
 --   out.mode      aura grids: "mirror" (follows the entry's aura icon),
---                 "inactive" (in the slot, under the live icon) or "slot"
---                 (on the slot, whatever the aura); cooldown grids: "icon";
+--                 "inactive" (in the slot, under the live icon), "slot"
+--                 (on the slot, whatever the aura) or "missing" (inside the
+--                 clip of a "Show when missing" icon); cooldown grids: "icon";
 --   out.stacksMin aura grids: 0, or the applications the aura needs (mode
 --                 "mirror"; the mirror button's application bar shows the
 --                 visual);
@@ -215,7 +231,7 @@ function Glow.Resolve(glow, source, isFixed, out)
     if type(glow) ~= "table" or glow.enabled ~= true then
         return out
     end
-    isFixed = isFixed == true
+    isFixed = Kind(isFixed, source)
     local isCooldown = source == "cooldown"
     out.always = glow.always == true
     out.combat = Ticked(glow, "combat", source, isFixed) and glow.combat or "any"
@@ -244,6 +260,8 @@ function Glow.Resolve(glow, source, isFixed, out)
 
     if isCooldown then
         out.mode = "icon"
+    elseif isFixed == "missing" then
+        out.mode = "missing"
     elseif out.always then
         out.mode = isFixed and "slot" or "mirror"
     elseif Ticked(glow, "auraInactive", source, isFixed) then

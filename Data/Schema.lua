@@ -18,12 +18,59 @@ ns.Schema = Schema
 local floor = math.floor
 
 Schema.SOURCES = { buff = true, debuff = true, cooldown = true }
--- hide = compact; keep = fixed slot, icon in colour; dim = fixed slot, dimmed.
-Schema.INACTIVE = { hide = true, keep = true, dim = true }
+-- hide = compact; keep = fixed slot, icon in colour; dim = fixed slot, dimmed;
+-- missing (aura grids only) = fixed slot, icon shown only while the aura is
+-- missing.
+Schema.INACTIVE = { hide = true, keep = true, dim = true, missing = true }
 
--- "keep" and "dim" entries have a fixed slot.
+-- "keep", "dim" and "missing" entries have a fixed slot.
 function Schema.IsFixed(entry)
-    return entry.inactive == "dim" or entry.inactive == "keep"
+    local mode = entry.inactive
+    return mode == "dim" or mode == "keep" or mode == "missing"
+end
+
+-- "Show when missing" (aura grids).
+function Schema.IsMissing(entry)
+    return entry.inactive == "missing"
+end
+
+-- Entry kind for the glow logic (Logic/Glow.lua): "missing", true (fixed)
+-- or false (compact).
+function Schema.GlowKind(entry)
+    if entry.inactive == "missing" then
+        return "missing"
+    end
+    return Schema.IsFixed(entry)
+end
+
+-- Splits `entries` into `fixed` and `compact` (arrays, reused and wiped),
+-- keeping the saved order; `isShown(owner, entry)` drops entries (nil =
+-- keep all). "missing" entries are fixed: they come first with the others.
+function Schema.SplitEntries(entries, isShown, owner, fixed, compact)
+    for i = #fixed, 1, -1 do fixed[i] = nil end
+    for i = #compact, 1, -1 do compact[i] = nil end
+    for i = 1, #entries do
+        local entry = entries[i]
+        if not isShown or isShown(owner, entry) then
+            if Schema.IsFixed(entry) then
+                fixed[#fixed + 1] = entry
+            else
+                compact[#compact + 1] = entry
+            end
+        end
+    end
+    return fixed, compact
+end
+
+-- Valid inactive mode for a grid source ("missing" only on aura grids).
+function Schema.InactiveFor(value, source)
+    if type(value) ~= "string" or not Schema.INACTIVE[value] then
+        return "hide"
+    end
+    if value == "missing" and source ~= "buff" and source ~= "debuff" then
+        return "hide"
+    end
+    return value
 end
 Schema.POINTS = {
     TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true,
@@ -141,10 +188,11 @@ function Schema.SanitizeEntry(entry, source)
     return {
         uid = PositiveInteger(entry.uid),     -- fixed up by SanitizeGrid
         spellID = spellID,
-        exactID = Boolean(entry.exactID, false),
+        -- Cooldowns are shared by every rank: never "exact ID" there (v0.7.1d).
+        exactID = source ~= "cooldown" and Boolean(entry.exactID, false),
         extraIDs = extra,
         onlyMine = (source == "debuff") or Boolean(entry.onlyMine, true),
-        inactive = OneOf(entry.inactive, Schema.INACTIVE, "hide"),
+        inactive = Schema.InactiveFor(entry.inactive, source),
         glow = ns.Glow.Sanitize(entry.glow),
         texts = {
             count = Schema.SanitizeText(texts.count, Defaults.TEXTS.count, false),
@@ -189,6 +237,7 @@ function Schema.SanitizeGrid(grid)
         tooltips = Boolean(grid.tooltips, d.tooltips),
         iconStyle = OneOf(grid.iconStyle, Schema.ICON_STYLES, d.iconStyle),
         dispelBorder = Boolean(grid.dispelBorder, false),
+        compactMissing = Boolean(grid.compactMissing, d.compactMissing),
         entries = {},
     }
 

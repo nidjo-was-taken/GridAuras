@@ -33,6 +33,9 @@ local AuraGrid = ns:NewModule("AuraGrid")
 ns.AuraGrid = AuraGrid
 
 local TEMPLATE = "CustomAuraContainerTemplate"
+-- Frames anchored (even through other frames) to an AuraContainer with
+-- groups must inherit it (Forever's CustomAuraContainer.lua, AddAuraGroup).
+local LAYOUT_SAFE = "DisableUntrustedLayoutScriptsTemplate"
 local UNITS = { buff = "player", debuff = "target" }
 
 local regions = setmetatable({}, { __mode = "k" })   -- button -> our regions (all grids)
@@ -78,6 +81,8 @@ function AuraGrid.New(source)
     self.reported = {}
     self.flow = {}          -- compact-area layout, shared with the glow mirrors
     self.glows = {}         -- entry uid -> glow record
+    self.missing = {}       -- entry uid -> "Show when missing" watch
+    self.chainGeometry = {} -- Layout.MissingChain output (reused)
     return self
 end
 
@@ -297,9 +302,12 @@ function Instance:PlacePlaceholder(position, entry, x, y, isFixed)
     end
     local m = self.metrics
     frame.isFixed = isFixed
+    -- "missing": the placeholder is only the unlocked preview.
+    frame.isMissing = isFixed and entry.inactive == "missing"
     frame:SetSize(m.size, m.size)
-    -- "keep": a plain icon in colour at full opacity, no debuff border.
-    local keep = isFixed and entry.inactive == "keep"
+    -- "keep" / "missing": a plain icon in colour at full opacity, no debuff
+    -- border.
+    local keep = isFixed and (entry.inactive == "keep" or frame.isMissing)
     frame.skin.showDebuffBorder = not keep and self.source == "debuff" and self.grid.dispelBorder == true
     IconStyle.ApplySkin(frame, frame.skin, self.grid.iconStyle, self.source, m.size, self.pixel)
     frame.icon:SetTexture(Compat.GetSpellTexture(entry.spellID) or 134400)
@@ -314,13 +322,302 @@ function Instance:PlacePlaceholder(position, entry, x, y, isFixed)
     return frame
 end
 
--- Fixed placeholders are always shown; compact ones only as an unlocked preview.
+-- Fixed placeholders are always shown; compact and "missing" ones only as an
+-- unlocked preview.
 function Instance:ApplyPlaceholderVisibility()
     local unlocked = ns.Holder.unlocked
     local placeholders = self.placeholders
     for i = 1, #placeholders do
         local frame = placeholders[i]
-        frame:SetShown(i <= self.placeholderCount and (frame.isFixed or unlocked))
+        frame:SetShown(i <= self.placeholderCount
+            and ((frame.isFixed and not frame.isMissing) or unlocked))
+    end
+end
+
+------------------------------------------------------------------------------
+-- "Show when missing" (fixed entries, inactive = "missing")
+--
+-- One watch per entry, built with the grid (out of combat, non-secret
+-- auras) and refreshed with it (PLAYER_ENTERING_WORLD, target changes),
+-- like the glow mirrors (in-game prototype v0.7.1-proto, in and out of
+-- instances). Our Lua never reads the aura:
+--   * a hidden-content AuraContainer with one group (one element as wide as
+--     the clip); Forever's container sizes itself to its content
+--     (OnLayoutComplete -> SetSize(secretwrap(...))), so it is ~0 wide while
+--     the aura is missing and `width` wide while it is there;
+--   * a clipping frame of ours (DisableUntrustedLayoutScriptsTemplate, needed
+--     to anchor to a container with groups) runs from the container's right
+--     edge to a fixed point: full width while the aura is missing, 0 once it
+--     is there. The icon and the glow live inside it;
+--   * the container processes auras only while visible, so the never-secret
+--     conditions (hostile target for debuffs, stale entries while a rebuild
+--     waits) drive the alpha of the watch's gate, the container's parent.
+-- The clip is also the tooltip area: it has no width once the aura is there.
+
+local function OnMissingEnter(clip)
+    local watch = clip.gaWatch
+    local owner = watch and watch.owner
+    if not owner or not owner.grid or owner.grid.tooltips == false or ns.Holder.unlocked
+        or not watch.entry or not watch.open then
+        return
+    end
+    -- Owning by UIParent at the cursor avoids SetOwner refusals seen in game.
+    if pcall(GameTooltip.SetOwner, GameTooltip, UIParent, "ANCHOR_CURSOR") then
+        if pcall(GameTooltip.SetSpellByID, GameTooltip, watch.entry.spellID) then
+            GameTooltip:Show()
+        end
+    end
+end
+
+local function OnMissingLeave()
+    GameTooltip:Hide()
+end
+
+local function InitMissingButton(button)
+    GlowRender.DisableMouse(button)
+end
+
+function Instance:NewMissingWatch()
+    if not Compat.HasTemplate("DisableUntrustedLayoutScriptsTemplate") then
+        self:Report("DisableUntrustedLayoutScriptsTemplate not found")
+        return nil
+    end
+    local gate = CreateFrame("Frame", nil, self.holder)
+    gate:SetAllPoints()
+    gate:EnableMouse(false)
+    gate:SetFrameLevel(self.holder:GetFrameLevel() + 4)
+    gate:SetAlpha(0)
+    local ok, container = pcall(CreateFrame, "AuraContainer", nil, gate, TEMPLATE)
+    if not ok or not container then
+        self:Report("CreateFrame AuraContainer (missing): " .. tostring(container))
+        return nil
+    end
+    pcall(container.EnableMouse, container, false)
+    self:Call(container, "SetUnit", self.unit)
+    local okClip, clip = pcall(CreateFrame, "Frame", nil, gate, "DisableUntrustedLayoutScriptsTemplate")
+    if not okClip or not clip then
+        self:Report("CreateFrame clip (missing): " .. tostring(clip))
+        return nil
+    end
+    self:Call(clip, "SetClipsChildren", true)
+    clip:EnableMouse(false)
+    -- The icon may be anchored to another watch's container (compaction):
+    -- such frames must carry the template from creation on.
+    local icon = CreateFrame("Frame", nil, clip, LAYOUT_SAFE)
+    icon:EnableMouse(false)
+    local texture = icon:CreateTexture(nil, "ARTWORK")
+    texture:SetAllPoints()
+    -- Child of the clip (clipped with it) but anchored to the holder, never
+    -- to the clip: only the visuals inside it are placed, on the icon.
+    local glowGate = GlowRender.NewGate(clip, nil)
+    glowGate:ClearAllPoints()
+    glowGate:SetAllPoints(self.holder)
+    local level = icon:GetFrameLevel()
+    if type(level) == "number" then
+        glowGate:SetFrameLevel(level + 2)
+    end
+    local watch = {
+        owner = self, gate = gate, container = container, clip = clip,
+        icon = icon, texture = texture, skin = { icon = texture },
+        glowGate = glowGate, plan = {},
+        layout = { groupSpacing = 0, elementWidth = 1, elementHeight = 1, layoutIndex = 1 },
+        grouped = false, used = false, open = false,
+    }
+    clip.gaWatch = watch
+    watch.tooltipOK = pcall(clip.SetScript, clip, "OnEnter", OnMissingEnter)
+        and pcall(clip.SetScript, clip, "OnLeave", OnMissingLeave)
+    if not watch.tooltipOK then
+        self:Report("missing: tooltip scripts refused")
+    end
+    return watch
+end
+
+-- Builds or updates the watch of a "missing" entry at fixed position
+-- `index` (out of combat only, like every build of this grid).
+-- `chain` (Layout.MissingChain, or nil) turns on compaction: the icon is
+-- anchored to the start of its run of missing entries (`prev` = nil) or to
+-- the previous watch of the run (`prev`), see Layout.MissingChain. Other
+-- entries never move, so a run only closes up towards its own start.
+-- Returns the watch when it is live, else nil.
+function Instance:SetupMissing(entry, index, chain, prev)
+    local m = self.metrics
+    local key = self:KeyFor(entry)
+    self.styles[key] = entry
+    local family = Ranks.BuildFamily(entry, providers, self.families[key])
+    self.families[key] = family
+    local x, y = Layout.CellOffset(m, index, #self.fixedEntries, "START")
+    local placeholder = self:PlacePlaceholder(index, entry, x, y, true)
+
+    local watch = self.missing[entry.uid]
+    if not watch then
+        watch = self:NewMissingWatch()
+        if not watch then
+            return
+        end
+        self.missing[entry.uid] = watch
+    end
+    watch.used, watch.entry, watch.suppressed = true, entry, false
+    watch.spellID, watch.onlyMine, watch.exactID = entry.spellID, entry.onlyMine, entry.exactID
+    watch.extraCount = type(entry.extraIDs) == "table" and #entry.extraIDs or 0
+    if watch.visual then
+        watch.visual:Hide()   -- shown again by BuildGlow when the glow is on
+    end
+    local container, clip = watch.container, watch.clip
+
+    -- Clip margin: what can stick out of the icon (glow, border).
+    local size = m.size
+    if type(size) ~= "number" or size <= 0 then
+        size = 36
+    end
+    local plan = Glow.Resolve(entry.glow, self.source, "missing", watch.plan)
+    local outset = 0
+    if plan.on then
+        local value = Glow.Metrics(entry.glow.style, size, self.pixel, false)
+        if type(value) == "number" then
+            outset = math.abs(value)
+        end
+    end
+    local margin = math.ceil(outset) + 3
+    local width = math.ceil(size) + 2 * margin + 1
+    if chain then
+        -- Compacted: the glow is drawn inside the icon (BuildGlow), so the
+        -- clip is exactly one cell.
+        watch.layout.elementWidth = chain.elementWidth
+        watch.layout.elementHeight = chain.elementHeight
+    else
+        watch.layout.elementWidth = width
+        watch.layout.elementHeight = 1
+    end
+
+    local filters = { includeSpellIDs = family }
+    local filter = self:FilterFor(entry)
+    self:Call(container, "SetFlowLayoutPadding", 0, 0, 0, 0)
+    if not watch.grouped then
+        watch.grouped = self:Call(container, "AddAuraGroup", "m", filter, {
+            maxFrameCount = 1,
+            candidateFilters = filters,
+            layout = watch.layout,
+            initializeFrame = InitMissingButton,
+        })
+    else
+        self:Call(container, "SetAuraGroupFilterString", "m", filter)
+        self:Call(container, "SetAuraGroupCandidateFilters", "m", filters)
+        self:Call(container, "SetAuraGroupLayout", "m", watch.layout)
+        self:Call(container, "SetAuraGroupEnabled", "m", true)
+    end
+    if not watch.grouped then
+        -- An empty container would leave the icon visible.
+        clip:Hide()
+        watch.used = false
+        return nil
+    end
+
+    local icon = watch.icon
+    self:Call(container, "ClearAllPoints")
+    clip:ClearAllPoints()
+    icon:ClearAllPoints()
+    watch.chained = chain ~= nil
+    if chain then
+        local cursor = prev and prev.container or placeholder
+        local point = chain.point
+        local ok = self:Call(container, "SetPoint", chain.far, cursor, point, chain.leadX, chain.leadY)
+            and self:Call(clip, "SetPoint", point, cursor, point, 0, 0)
+            and self:Call(clip, "SetPoint", chain.opposite, container, point, chain.crossX, chain.crossY)
+            and self:Call(icon, "SetPoint", point, cursor, point, 0, 0)
+        if not ok then
+            self.chainFailedNow = true
+        end
+        icon:SetSize(size, size)
+    else
+        -- Container: top left corner one unit left of the margin; clip from
+        -- the container's right edge to (that corner + width).
+        self:Call(container, "SetPoint", "TOPLEFT", placeholder, "TOPLEFT", -margin - 1, margin)
+        clip:SetPoint("TOPLEFT", container, "TOPRIGHT", 0, 0)
+        clip:SetPoint("BOTTOMRIGHT", placeholder, "BOTTOMLEFT", width - margin - 1, -margin)
+        icon:SetAllPoints(placeholder)
+    end
+    watch.skin.showDebuffBorder = false
+    IconStyle.ApplySkin(icon, watch.skin, self.grid.iconStyle, self.source, size, self.pixel)
+    watch.texture:SetTexture(Compat.GetSpellTexture(entry.spellID) or 134400)
+    watch.texture:SetDesaturated(false)
+    icon:SetAlpha(1)
+
+    -- Tooltip: hover only (clicks go through), per "Show tooltips".
+    local wanted = self.grid.tooltips ~= false and watch.tooltipOK
+    pcall(clip.EnableMouse, clip, wanted)
+    if wanted and clip.SetMouseClickEnabled then
+        pcall(clip.SetMouseClickEnabled, clip, false)
+    end
+    clip:Show()
+    self:Call(container, "UpdateAllAuras")
+    return watch
+end
+
+-- Turns a watch off (out of combat only).
+function Instance:ReleaseMissing(watch)
+    if watch.grouped then
+        self:Call(watch.container, "SetAuraGroupEnabled", "m", false)
+    end
+    watch.clip:Hide()
+    watch.gate:SetAlpha(0)
+    watch.used, watch.entry, watch.open = false, nil, false
+    if watch.visual then
+        watch.visual:Hide()
+    end
+end
+
+function Instance:ReleaseUnusedMissing(all)
+    for _, watch in pairs(self.missing) do
+        if all or not watch.used then
+            if watch.entry or watch.clip:IsShown() then
+                self:ReleaseMissing(watch)
+            end
+        end
+    end
+end
+
+-- Never-secret part (allowed in combat): our gate's alpha.
+function Instance:UpdateMissingGates()
+    local hostile = ns.State.hostileTarget
+    for _, watch in pairs(self.missing) do
+        local open = self.active and watch.used and not watch.suppressed
+            and (self.source ~= "debuff" or hostile == true)
+        watch.open = open == true
+        watch.gate:SetAlpha(open and 1 or 0)
+    end
+end
+
+-- While a rebuild waits (combat, secret auras), hides the watches whose
+-- entry is gone or changed in `settings` (allowed in combat: alpha only).
+function Instance:SuppressStaleMissing(settings)
+    local entries = settings and settings.entries
+    for uid, watch in pairs(self.missing) do
+        local keep = false
+        if watch.entry and entries and settings.enabled ~= false then
+            -- Entries are edited in place: compare with the values of the
+            -- last build, not with watch.entry.
+            for i = 1, #entries do
+                local entry = entries[i]
+                if entry.uid == uid then
+                    keep = entry.inactive == "missing" and entry.spellID == watch.spellID
+                        and entry.onlyMine == watch.onlyMine and entry.exactID == watch.exactID
+                        and (type(entry.extraIDs) == "table" and #entry.extraIDs or 0) == watch.extraCount
+                    break
+                end
+            end
+        end
+        if not keep then
+            watch.suppressed = true
+        end
+    end
+    self:UpdateMissingGates()
+end
+
+function Instance:RefreshMissing()
+    for _, watch in pairs(self.missing) do
+        if watch.used then
+            self:Call(watch.container, "UpdateAllAuras")
+        end
     end
 end
 
@@ -370,27 +667,16 @@ function Instance:IsEntryShown(entry)
     return Ranks.IsFamilyKnown(scratchFamily, providers.isKnown)
 end
 
+-- Fixed entries ("keep", "dim", "missing") first, then compact ones.
 function Instance:SplitEntries()
-    local fixed, compact = self.fixedEntries, self.compactEntries
-    for i = #fixed, 1, -1 do fixed[i] = nil end
-    for i = #compact, 1, -1 do compact[i] = nil end
-    local entries = self.grid.entries
-    for i = 1, #entries do
-        local entry = entries[i]
-        if self:IsEntryShown(entry) then
-            if ns.Schema.IsFixed(entry) then
-                fixed[#fixed + 1] = entry
-            else
-                compact[#compact + 1] = entry
-            end
-        end
-    end
+    ns.Schema.SplitEntries(self.grid.entries, self.IsEntryShown, self, self.fixedEntries, self.compactEntries)
 end
 
 function Instance:KeyFor(entry)
     -- "keep" and "dim" share the slot key: switching between them only
-    -- restyles the placeholder.
-    local kind = ns.Schema.IsFixed(entry) and "s" or "e"
+    -- restyles the placeholder. "missing" has no slot in the grid's
+    -- container (its key names the rank family of its watch).
+    local kind = ns.Schema.IsMissing(entry) and "m" or (ns.Schema.IsFixed(entry) and "s" or "e")
     return "g" .. self.grid.uid .. kind .. entry.uid
 end
 
@@ -528,9 +814,33 @@ function Instance:BuildNow(settings)
     for key in pairs(self.usedKeys) do
         self.usedKeys[key] = nil
     end
-    for i = 1, nFixed do
-        self:SetupFixed(self.fixedEntries[i], i)
+    for _, watch in pairs(self.missing) do
+        watch.used = false
     end
+    -- Compaction of "missing" icons: one-line grids, unless the game refused
+    -- the chain anchors once this session (then fixed slots, reported).
+    local chain = settings.compactMissing ~= false and not self.chainRefused
+        and Layout.MissingChain(m, self.chainGeometry) or nil
+    self.chainFailedNow = false
+    self.chained = false
+    local prev
+    for i = 1, nFixed do
+        local entry = self.fixedEntries[i]
+        if ns.Schema.IsMissing(entry) then
+            local watch = self:SetupMissing(entry, i, chain, prev)
+            prev = chain and watch or nil
+            self.chained = self.chained or (chain ~= nil and watch ~= nil)
+        else
+            prev = nil
+            self:SetupFixed(entry, i)
+        end
+    end
+    if self.chainFailedNow then
+        self.chainRefused = true
+        ns:Print(ns.L["The game refused to compact \"Show when missing\" icons: they keep fixed slots until /reload."])
+        return self:BuildNow(settings)
+    end
+    self:ReleaseUnusedMissing(false)
     for j = 1, nCompact do
         local entry = self.compactEntries[j]
         self:SetupCompact(entry, j, spacing, lineSpacing)
@@ -543,6 +853,7 @@ function Instance:BuildNow(settings)
     ns.Holder.ApplyLock(self.holder)
     self:Call(container, "UpdateAllAuras")
     self:BuildGlows()
+    self:UpdateMissingGates()
     self:ApplyVisibility()
 end
 
@@ -567,7 +878,7 @@ end
 --   mode "inactive": a visual inside the fixed slot, under the live button
 --     (which covers it while the aura is there).
 --   mode "slot": a visual around the fixed slot.
---   "Stacks threshold X" (mirror): the mirror button's visual sits in its
+--   "Stack threshold X" (mirror): the mirror button's visual sits in its
 --     application bar, shown by the button from X applications on.
 -- Each glow has two gates of ours (under the grid's container for
 -- "inactive", above it otherwise); their alpha carries the never-secret
@@ -782,13 +1093,33 @@ function Instance:BuildGlow(entry, isFixed, index)
     end
     record.used = true
     record.usable = false
-    local plan = Glow.Resolve(entry.glow, self.source, isFixed, record.plan)
+    local plan = Glow.Resolve(entry.glow, self.source, ns.Schema.GlowKind(entry), record.plan)
     if not plan.on then
         self:ReleaseGlowParts(record)
         return
     end
 
     local size = self.metrics.size
+    if plan.mode == "missing" then
+        -- Inside the clip of the "missing" icon: it goes with the icon.
+        self:ReleaseGlowParts(record)
+        local watch = self.missing[entry.uid]
+        local placeholder = self.placeholders[index]
+        if not (watch and watch.used and placeholder) then
+            return
+        end
+        watch.visual = watch.visual or GlowRender.NewVisual(watch.glowGate, false, LAYOUT_SAFE)
+        watch.visual:Show()
+        -- Compacted: inside the icon (the clip is one cell, no margin).
+        if watch.chained then
+            GlowRender.ApplyVisual(watch.visual, entry.glow, watch.icon, size, self.pixel, true)
+        else
+            GlowRender.ApplyVisual(watch.visual, entry.glow, placeholder, size, self.pixel, false)
+        end
+        record.gate = watch.glowGate
+        record.usable = true
+        return
+    end
     if plan.mode == "mirror" then
         local gate = self:GateFor(record, false)
         record.mirror = record.mirror or self:NewMirror(gate)
@@ -810,7 +1141,22 @@ function Instance:BuildGlow(entry, isFixed, index)
     local key = "visual" .. suffix
     record[key] = record[key] or GlowRender.NewVisual(gate, false)
     record[key]:Show()
-    GlowRender.ApplyVisual(record[key], entry.glow, placeholder, size, self.pixel, low)
+    local target = placeholder
+    if low then
+        -- "Aura inactive" sits under the live button: keep it inside the
+        -- area the live icon covers (Blizzard icons leave the corners open).
+        local inset = IconStyle.InnerInset(self.grid.iconStyle, size)
+        if inset > 0 then
+            record.innerLow = record.innerLow or CreateFrame("Frame", nil, gate)
+            local inner = record.innerLow
+            inner:ClearAllPoints()
+            inner:SetPoint("TOPLEFT", placeholder, "TOPLEFT", inset, -inset)
+            inner:SetPoint("BOTTOMRIGHT", placeholder, "BOTTOMRIGHT", -inset, inset)
+            target = inner
+            size = size - 2 * inset
+        end
+    end
+    GlowRender.ApplyVisual(record[key], entry.glow, target, size, self.pixel, low)
     record.usable = true
     self:ReleaseGlowParts(record, false, key)
 end
@@ -865,6 +1211,7 @@ function Instance:Build(settings, quiet)
         self:BuildNow(settings)
     else
         self.pendingSettings = settings
+        self:SuppressStaleMissing(settings)
         if not quiet then
             ns:Print(string.format(ns.L["%s: changes will apply after combat."], settings.name or self.source))
         end
@@ -876,6 +1223,7 @@ end
 function Instance:Deactivate()
     self.active = false
     self.pendingSettings = nil
+    self:UpdateMissingGates()
     self:ApplyVisibility()
     if CanModify() then
         self:DisableAll()
@@ -897,6 +1245,7 @@ function Instance:DisableAll()
             self:ReleaseGlowParts(record)
         end
     end
+    self:ReleaseUnusedMissing(true)
 end
 
 function Instance:IsShown()
@@ -928,6 +1277,13 @@ function Instance:GetStatusLines()
                 ns.Schema.IsFixed(entry) and L["fixed"] or L["compact"],
                 self:FilterFor(entry),
                 family and Ranks.FormatList(family, 15) or "-")
+            if ns.Schema.IsMissing(entry) then
+                local watch = self.missing[entry.uid]
+                lines[#lines + 1] = string.format(L["     show when missing: ready %s, shown (hostile target / pending rebuild) %s, compacted %s"],
+                    (watch and watch.used) and L["yes"] or L["no"],
+                    (watch and watch.open) and L["yes"] or L["no"],
+                    (watch and watch.used and watch.chained) and L["yes"] or L["no"])
+            end
             local record = self.glows[entry.uid]
             if record and entry.glow and entry.glow.enabled then
                 local mirror = record.mirror
@@ -963,6 +1319,7 @@ local function OnStateChanged()
         end
         instance:ApplyVisibility()
         instance:UpdateGlowGates()
+        instance:UpdateMissingGates()
     end
 end
 
@@ -984,6 +1341,7 @@ local function RefreshContainers()
         if instance.container and instance.active then
             instance:Call(instance.container, "UpdateAllAuras")
             instance:RefreshMirrors()
+            instance:RefreshMissing()
         end
     end
 end
@@ -995,6 +1353,7 @@ local function OnTargetChanged()
         if instance.unit == "target" and instance.container and instance.active then
             instance:Call(instance.container, "UpdateAllAuras")
             instance:RefreshMirrors()
+            instance:RefreshMissing()
         end
     end
 end

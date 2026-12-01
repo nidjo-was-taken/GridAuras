@@ -44,7 +44,7 @@ Defaults.TEXTS = {
     },
     time = {
         show = true, font = "default", size = 14, point = "CENTER", relPoint = "CENTER",
-        x = 0, y = 0, color = { r = 1, g = 0.85, b = 0.2, a = 1 }, decimalsBelow = 0,
+        x = 0, y = 0, color = { r = 1, g = 1, b = 1, a = 1 }, decimalsBelow = 0,
     },
 }
 
@@ -78,6 +78,7 @@ function Defaults.NewGrid(uid, name, source)
         tooltips = true,
         iconStyle = "flat",
         dispelBorder = false,
+        compactMissing = true,   -- v0.7.1: "Show when missing" icons slide together (one line)
         entries = {},
     }
 end

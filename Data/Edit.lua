@@ -130,6 +130,13 @@ function Edit.RemoveEntry(grid, uid)
     return true
 end
 
+-- Sets the entry's behaviour while inactive; an invalid value (or "missing"
+-- on a cooldown grid) becomes "hide". Returns the stored value.
+function Edit.SetInactive(grid, entry, value)
+    entry.inactive = ns.Schema.InactiveFor(value, grid.source)
+    return entry.inactive
+end
+
 -- Returns the new index of the entry, or nil.
 function Edit.MoveEntry(grid, uid, delta)
     local index = FindIndex(grid.entries, uid)
@@ -150,7 +157,7 @@ function Edit.GetGlow(entry)
     return entry.glow
 end
 
--- Sets the "Stacks threshold" threshold (integer, 0 = off, clamped to
+-- Sets the "Stack threshold" (integer, 0 = off, clamped to
 -- Glow.STACKS_MAX). Returns true on success.
 function Edit.SetGlowStacks(entry, count)
     if type(count) ~= "number" or count ~= count then

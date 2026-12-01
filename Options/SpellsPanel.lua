@@ -240,7 +240,7 @@ function SpellsPanel.Create(parent)
     local panel = CreateFrame("Frame", nil, parent)
     local grid, entry
     local selectedUID
-    local textKey = "count"
+    local textKey = "glow"
     local c = {}
 
     local function Changed(structural)
@@ -428,8 +428,8 @@ function SpellsPanel.Create(parent)
     c.title:SetWidth(INNER)
 
     c.inactive = W.Dropdown(body, L["When the spell is not active"], INNER, {}, function(value)
-        if entry then
-            entry.inactive = value
+        if entry and grid then
+            Edit.SetInactive(grid, entry, value)
             Changed(true)
         end
     end)
@@ -442,7 +442,7 @@ function SpellsPanel.Create(parent)
         end
     end)
     c.onlyMine:SetPoint("TOPLEFT", c.inactive, "BOTTOMLEFT", 0, -6)
-    c.exactID = W.Checkbox(body, L["This exact ID only"], function(value)
+    c.exactID = W.Checkbox(body, L["No other ranks"], function(value)
         if entry then
             entry.exactID = value
             Changed(true)
@@ -470,9 +470,9 @@ function SpellsPanel.Create(parent)
 
     -- Text settings: segmented selector (a level below the tab bar).
     c.textSelector = W.Segmented(body, {
-        { key = "count", text = L["Stack count"] },
-        { key = "time", text = L["Remaining time"] },
         { key = "glow", text = L["Glow"] },
+        { key = "time", text = L["Remaining time"] },
+        { key = "count", text = L["Stack count"] },
     }, INNER, function(key)
         textKey = key
         W.ClosePopup()
@@ -537,7 +537,7 @@ function SpellsPanel.Create(parent)
     c.a = W.Slider(body, L["Opacity"], 0, 1, 0.05, HALF, SetColor("a"))
     c.a:SetPoint("TOPLEFT", c.b, "TOPLEFT", HALF + 8, 0)
 
-    c.decimals = W.Slider(body, L["One decimal below (seconds, 0 = off)"], 0, 30, 1, INNER, SetText("decimalsBelow"))
+    c.decimals = W.Slider(body, L["Show decimals at (seconds, 0 = off)"], 0, 30, 1, INNER, SetText("decimalsBelow"))
     c.decimals:SetPoint("TOPLEFT", c.b, "BOTTOMLEFT", 0, -4)
 
     ----------------------------------------------------------------------
@@ -692,7 +692,7 @@ function SpellsPanel.Create(parent)
     --   cooldowns:      When ready | Hostile target, then Time left below;
     --   fixed auras:    Aura active | Aura inactive, then Hostile target;
     --   compact auras:  Aura active | Hostile target;
-    -- then, on aura grids, the Stacks threshold slider.
+    -- then, on aura grids, the Stack threshold slider.
     c.gWhenReady = W.Checkbox(body, L["When ready"], SetGlow("whenReady"))
     c.gWhenReady:SetPoint("TOPLEFT", c.gCombat, "BOTTOMLEFT", 0, -8)
     c.gActive = W.Checkbox(body, L["Aura active"], SetGlow("auraActive"))
@@ -718,7 +718,7 @@ function SpellsPanel.Create(parent)
     c.gTime:SetPoint("TOPLEFT", c.gWhenReady, "BOTTOMLEFT", 0, -6)
 
     -- Aura grids: the aura of this entry with at least X applications.
-    c.gStacks = W.Slider(body, L["Stacks threshold"], 0, ns.Glow.STACKS_MAX, 1, INNER, function(value)
+    c.gStacks = W.Slider(body, L["Stack threshold"], 0, ns.Glow.STACKS_MAX, 1, INNER, function(value)
         if entry then
             Edit.SetGlowStacks(entry, value)
             Changed(false)
@@ -754,7 +754,7 @@ function SpellsPanel.Create(parent)
 
     local WARNINGS = {
         alwaysIgnores = "\"Always on\" ignores the other conditions (only the combat setting applies).",
-        inactiveWithActive = "\"Aura inactive\" with \"Aura active\" or \"Stacks threshold\": they are never true together, the glow is off.",
+        inactiveWithActive = "\"Aura inactive\" with \"Aura active\" or \"Stack threshold\": they are never true together, the glow is off.",
     }
     local conflicts, lines = {}, {}
     -- Conflicts named in the alert colour (updated on every click), or a
@@ -764,7 +764,7 @@ function SpellsPanel.Create(parent)
             return
         end
         local source = grid.source
-        local isFixed = ns.Schema.IsFixed(entry)
+        local isFixed = ns.Schema.GlowKind(entry)
         local glow = Edit.GetGlow(entry)
         ns.Glow.Conflicts(glow, source, isFixed, conflicts)
         for i = #lines, 1, -1 do
@@ -781,6 +781,8 @@ function SpellsPanel.Create(parent)
             text = table.concat(lines, "\n")
         elseif source == "cooldown" then
             text = ""
+        elseif isFixed == "missing" then
+            text = L["The icon shows only while the aura is missing: only \"Always on\", the combat setting and \"Hostile target\" apply."]
         elseif not isFixed then
             text = L["Compact entries have no icon while the aura is missing: no \"Aura inactive\"."]
         else
@@ -809,13 +811,17 @@ function SpellsPanel.Create(parent)
             { value = "hide", text = L["Hide (the grid compacts)"] },
             { value = "keep", text = L["Keep the slot"] },
             { value = "dim", text = L["Keep the slot, dimmed"] },
+            { value = "missing", text = L["Show when missing"] },
         }
     end
 
     local function RefreshGlow()
         local glow = Edit.GetGlow(entry)
         local source = grid.source
-        local isFixed = ns.Schema.IsFixed(entry)
+        -- "missing": Aura active / Aura inactive / Stacks are hidden and
+        -- ignored, their saved values kept.
+        local isFixed = ns.Schema.GlowKind(entry)
+        local isMissing = isFixed == "missing"
         local isCooldown = source == "cooldown"
         local Glow = ns.Glow
         c.gEnabled:SetValue(glow.enabled)
@@ -828,7 +834,7 @@ function SpellsPanel.Create(parent)
         local showInactive = Glow.IsAvailable("auraInactive", source, isFixed)
         c.gWhenReady:SetShown(isCooldown)
         c.gTime:SetShown(isCooldown)
-        c.gActive:SetShown(not isCooldown)
+        c.gActive:SetShown(Glow.IsAvailable("auraActive", source, isFixed))
         c.gInactive:SetShown(showInactive)
         c.gWhenReady:SetValue(glow.whenReady)
         c.gTime:SetValue(glow.timeBelow)
@@ -842,6 +848,9 @@ function SpellsPanel.Create(parent)
         c.gHostile:ClearAllPoints()
         if showInactive then
             c.gHostile:SetPoint("TOPLEFT", c.gActive, "BOTTOMLEFT", 0, -8)
+            last = c.gHostile
+        elseif isMissing then
+            c.gHostile:SetPoint("TOPLEFT", c.gCombat, "BOTTOMLEFT", 0, -8)
             last = c.gHostile
         else
             c.gHostile:SetPoint("TOPLEFT", c.gCombat, "BOTTOMLEFT", HALF + 8, -8)
@@ -882,7 +891,13 @@ function SpellsPanel.Create(parent)
         c.inactive:SetValue(entry.inactive)
         c.onlyMine:SetShown(grid.source == "buff")
         c.onlyMine:SetValue(entry.onlyMine)
+        -- Cooldowns are shared by every rank of a spell: no "No other ranks"
+        -- there (v0.7.1d); the extra IDs move up into that row.
+        local isCooldown = grid.source == "cooldown"
+        c.exactID:SetShown(not isCooldown)
         c.exactID:SetValue(entry.exactID)
+        extraLabel:ClearAllPoints()
+        extraLabel:SetPoint("TOPLEFT", isCooldown and c.inactive or c.onlyMine, "BOTTOMLEFT", 0, -6)
         c.extra:SetValue(Edit.FormatIDList(entry.extraIDs))
         familyProviders.cache = ns.RankCache.cache
         local family = Ranks.BuildFamily(entry, familyProviders)

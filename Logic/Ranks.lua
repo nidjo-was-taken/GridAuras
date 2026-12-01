@@ -70,6 +70,8 @@ end
 
 -- Fills `out` (reused, may be nil) with the family of `entry` and returns it
 -- as a map { [spellID] = true }. `entry` fields: spellID, exactID, extraIDs.
+-- `exactID` skips the ranks found by name (spellbook, rank cache); the
+-- manual extra IDs always count (v0.7.1c, in-game feedback).
 function Ranks.BuildFamily(entry, providers, out)
     out = Wipe(out or {})
     local seed = entry.spellID
@@ -77,11 +79,8 @@ function Ranks.BuildFamily(entry, providers, out)
         return out
     end
     out[seed] = true
-    if entry.exactID then
-        return out
-    end
 
-    local key = Ranks.NormalizeName(providers.getName(seed))
+    local key = not entry.exactID and Ranks.NormalizeName(providers.getName(seed)) or nil
     if key then
         local book = providers.spellbookIDs
         if book then

@@ -15,7 +15,7 @@
 --     hidden by the AuraContainer itself; its animations are handed to the
 --     button (AddAuraShownAnimation), because our code cannot touch such
 --     frames while auras are secret (in game);
---   * "Stacks threshold X": the visual sits in an application bar of the
+--   * "Stack threshold X": the visual sits in an application bar of the
 --     aura button, shown by the button only from X applications on;
 --   * the remaining cooldown is turned into an alpha by a step curve
 --     (EvaluateRemainingDuration), re-evaluated by a throttled OnUpdate that
@@ -37,8 +37,8 @@ local CURVE_INTERVAL = 0.1
 -- Visuals
 
 -- A rectangle border made of four textures inside `ring`.
-local function NewRing(parent)
-    local ring = CreateFrame("Frame", nil, parent)
+local function NewRing(parent, template)
+    local ring = CreateFrame("Frame", nil, parent, template)
     ring.edges = {}
     for i = 1, 4 do
         ring.edges[i] = ring:CreateTexture(nil, "OVERLAY")
@@ -85,20 +85,23 @@ local function PlayAnimation(visual)
     end
 end
 
--- Creates a visual under `parent`. `native` = the visual is inside an aura
+-- Creates a visual under `parent`. `template` (optional) is used for every
+-- frame of the visual (e.g. DisableUntrustedLayoutScriptsTemplate when it is
+-- anchored, through its target, to an AuraContainer with groups).
+-- `native` = the visual is inside an aura
 -- button: no script of ours runs on it (see header).
-function GlowRender.NewVisual(parent, native)
-    local v = CreateFrame("Frame", nil, parent)
+function GlowRender.NewVisual(parent, native, template)
+    local v = CreateFrame("Frame", nil, parent, template)
     v:EnableMouse(false)
     v.native = native
 
-    v.pixel = NewRing(v)
+    v.pixel = NewRing(v, template)
 
-    v.halo = CreateFrame("Frame", nil, v)
+    v.halo = CreateFrame("Frame", nil, v, template)
     v.halo:SetAllPoints()
     v.haloRings = {}
     for i = 1, HALO_RINGS do
-        v.haloRings[i] = NewRing(v.halo)
+        v.haloRings[i] = NewRing(v.halo, template)
     end
     v.haloAnim = v.halo:CreateAnimationGroup()
     v.haloAnim:SetLooping("BOUNCE")
@@ -109,7 +112,7 @@ function GlowRender.NewVisual(parent, native)
 
     -- The proc art lives in a child frame, so the visual's clipping (inside
     -- a slot) applies to it like to the other styles.
-    v.procFrame = CreateFrame("Frame", nil, v)
+    v.procFrame = CreateFrame("Frame", nil, v, template)
     v.procFrame:SetAllPoints()
     v.proc = v.procFrame:CreateTexture(nil, "OVERLAY")
     if not pcall(v.proc.SetAtlas, v.proc, PROC_ATLAS) then
@@ -126,7 +129,7 @@ function GlowRender.NewVisual(parent, native)
     flip:SetDuration(1)
 
     if not native then
-        v:SetScript("OnShow", PlayAnimation)
+        pcall(v.SetScript, v, "OnShow", PlayAnimation)
     end
     return v
 end
@@ -221,7 +224,7 @@ local function DisableMouse(button)
 end
 GlowRender.DisableMouse = DisableMouse
 
--- "Stacks threshold X": a StatusBar of ours inside an aura button (created in
+-- "Stack threshold X": a StatusBar of ours inside an aura button (created in
 -- initializeFrame), registered with SetApplicationBar. The button's own
 -- (secure) update runs bar:SetShown(applications >= minApplications)
 -- (Forever's CustomAuraButtonPrivateMixin:ApplyApplicationBar), with

@@ -117,6 +117,17 @@ function GridPanel.Create(parent)
         end
     end)
 
+    -- Buff and debuff grids; anchored in SetGrid below the last line.
+    controls.compactMissing = W.Checkbox(panel, L["Compact missing icons"], function(value)
+        if grid then
+            grid.compactMissing = value
+            Changed()
+        end
+    end)
+    controls.compactNote = W.Label(panel, L["One-line grids: \"Show when missing\" icons close up towards the start of their run of consecutive missing spells. Other icons keep their place."], "GameFontDisableSmall")
+    controls.compactNote:SetPoint("TOPLEFT", controls.compactMissing, "BOTTOMLEFT", 0, -6)
+    controls.compactNote:SetWidth(COLUMN_WIDTH)
+
     ----------------------------------------------------------------------
     -- Column 2
 
@@ -176,6 +187,14 @@ function GridPanel.Create(parent)
         controls.dispelBorder:SetPoint("TOPLEFT", controls.tooltipNote:IsShown() and controls.tooltipNote or controls.tooltips, "BOTTOMLEFT", 0, -10)
         controls.dispelBorder:SetShown(grid.source == "debuff")
         controls.dispelBorder:SetValue(grid.dispelBorder == true)
+        controls.compactMissing:ClearAllPoints()
+        controls.compactMissing:SetPoint("TOPLEFT",
+            controls.dispelBorder:IsShown() and controls.dispelBorder
+                or (controls.tooltipNote:IsShown() and controls.tooltipNote or controls.tooltips),
+            "BOTTOMLEFT", 0, -10)
+        controls.compactMissing:SetShown(isAura)
+        controls.compactNote:SetShown(isAura)
+        controls.compactMissing:SetValue(grid.compactMissing ~= false)
         for i = 1, #sliders do
             local field = sliders[i][1]
             controls[field]:SetValue(grid[field])

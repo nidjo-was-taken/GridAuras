@@ -5,8 +5,8 @@
 -- under the terms of the GNU General Public License version 2. See LICENSE.
 
 -- Options window: "Grids" section on the left (list, new grid, reorder,
--- delete), tab section on the right ("Layout" = Options/GridPanel.lua,
--- "Spells" = Options/SpellsPanel.lua), footer (Options view =
+-- delete), tab section on the right ("Spells" = Options/SpellsPanel.lua,
+-- "Layout" = Options/GridPanel.lua), footer (Options view =
 -- Options/GeneralPanel.lua, Profiles view = Options/ProfilesPanel.lua, unlock,
 -- rank scan status, combat notice).
 --
@@ -29,7 +29,7 @@ local frame
 local gridList
 local tabBar
 local panels = {}
-local state = { gridUID = nil, tab = "layout", view = "grids" }
+local state = { gridUID = nil, tab = "spells", view = "grids" }
 local notice, rankStatus, unlockButton
 local gridsSection, contentSection, profilesView, profilesButton, optionsView, optionsButton
 
@@ -203,6 +203,7 @@ local function AddGrid(source)
         return
     end
     state.gridUID = grid.uid
+    state.tab = "spells"
     Window.Changed(true)
 end
 
@@ -238,6 +239,7 @@ local function BuildGridsSection(L)
 
     gridList = W.List(section, LIST_WIDTH, LIST_ROWS, ROW_HEIGHT, RenderGridRow, function(grid)
         state.gridUID = grid.uid
+        state.tab = "spells"
         W.ClosePopup()
         Window.Refresh()
     end)
@@ -272,8 +274,8 @@ local function BuildContentSection(L)
     section:SetPoint("BOTTOMRIGHT", -12, SECTION_BOTTOM)
 
     tabBar = W.TabBar(section, {
-        { key = "layout", text = L["Layout"] },
         { key = "spells", text = L["Spells"] },
+        { key = "layout", text = L["Layout"] },
     }, SelectTab)
     tabBar:SetPoint("TOPLEFT", 10, -6)
     tabBar:SetPoint("TOPRIGHT", -10, -6)
@@ -472,6 +474,7 @@ function Window.Open()
         Build()
         Window.SetScale(Window.GetScale())
     end
+    state.tab = "spells"
     frame:Show()
     Window.KeepCornerOnScreen()
     Window.Refresh()

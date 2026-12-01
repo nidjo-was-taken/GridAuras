@@ -20,7 +20,7 @@ local Schema = ns.Schema
 local DB = ns:NewModule("DB")
 ns.DB = DB
 
-DB.VERSION = 2
+DB.VERSION = 3
 DB.DEFAULT_PROFILE = "Default"
 
 -- migrations[n] converts data from version n - 1 to version n. Data saved
@@ -47,6 +47,33 @@ DB.migrations = {
                             local glow = type(entry) == "table" and entry.glow
                             if type(glow) == "table" and glow.enabled ~= true and glow.style == "pixel" then
                                 glow.style = "proc"
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end,
+    [3] = function(db)
+        -- v2 -> v3 (v0.7.1e): the default remaining-time colour became white.
+        -- Colours exactly equal to the old default yellow take it (once);
+        -- any other colour is kept.
+        if type(db.profiles) ~= "table" then
+            return
+        end
+        for _, profile in pairs(db.profiles) do
+            local grids = type(profile) == "table" and profile.grids
+            if type(grids) == "table" then
+                for _, grid in pairs(grids) do
+                    local entries = type(grid) == "table" and grid.entries
+                    if type(entries) == "table" then
+                        for _, entry in pairs(entries) do
+                            local texts = type(entry) == "table" and entry.texts
+                            local time = type(texts) == "table" and texts.time
+                            local c = type(time) == "table" and time.color
+                            if type(c) == "table" and c.r == 1 and c.g == 0.85 and c.b == 0.2
+                                and (c.a == 1 or c.a == nil) then
+                                c.g, c.b = 1, 1
                             end
                         end
                     end

@@ -2,7 +2,7 @@
 ## Title: GridAuras
 ## Notes: Tracked buffs, target debuffs and cooldowns as icons in grids.
 ## Author: Nidjo
-## Version: 0.7.0c
+## Version: 0.7.1f
 ## X-License: GPL-2.0-only
 ## SavedVariables: GridAurasDB
 

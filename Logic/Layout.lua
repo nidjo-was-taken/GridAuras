@@ -232,6 +232,45 @@ function Layout.AuraGridSize(m, fixedCount, compactCount)
     return crossLength, primaryLength
 end
 
+-- "Show when missing" compaction (v0.7.1), one-line grids only. In a run of
+-- consecutive missing entries, each icon is anchored to a "cursor": the
+-- start of the run (its first placeholder), then the near edge of the
+-- previous entry's watch container. That container has one element of
+-- `elementWidth` x `elementHeight`; Forever's flow layout sizes it to its
+-- content, min 1 x 1 (AnchorUtil FlowLayoutMixin:Apply), i.e. 1 while the
+-- aura is missing and step + 1 along the line while it is there. Anchored by
+-- its far corner at cursor + (step + 1), its near edge sits at cursor + step
+-- (missing) or cursor (present): the next icon slides back by one step.
+-- The clip runs from the cursor to that near edge (step or 0 long) and
+-- `cross` deep. Fills `out` (reused): point (near corner = m.origin), far
+-- (container anchor), opposite (clip's other corner), leadX/leadY (container
+-- offset from the cursor), crossX/crossY (clip corner offset from the
+-- container's near corner), elementWidth/elementHeight. Returns `out`, or
+-- nil when the grid has several lines.
+function Layout.MissingChain(m, out)
+    if m.lines > 1 then
+        return nil
+    end
+    out = out or {}
+    local vertical, horizontal = SplitPoint(m.origin)
+    local lead = (m.step + 1) * m.primarySign
+    local cross = m.size * m.crossSign
+    out.point = m.origin
+    if m.horizontal then
+        out.far = JoinPoint(vertical, OPPOSITE[horizontal])
+        out.leadX, out.leadY = lead, 0
+        out.crossX, out.crossY = 0, cross
+        out.elementWidth, out.elementHeight = m.step + 1, 1
+    else
+        out.far = JoinPoint(OPPOSITE[vertical], horizontal)
+        out.leadX, out.leadY = 0, lead
+        out.crossX, out.crossY = cross, 0
+        out.elementWidth, out.elementHeight = 1, m.step + 1
+    end
+    out.opposite = JoinPoint(OPPOSITE[vertical], OPPOSITE[horizontal])
+    return out
+end
+
 -- AuraContainer flow settings for a grid: axis ("HORIZONTAL" or "VERTICAL"),
 -- horizontal and vertical growth signs (+1 right/up, -1 left/down).
 function Layout.FlowDirections(m)
