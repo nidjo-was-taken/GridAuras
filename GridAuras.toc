@@ -2,8 +2,9 @@
 ## Title: GridAuras
 ## Notes: Tracked buffs, target debuffs and cooldowns as icons in grids.
 ## Author: Nidjo
-## Version: 0.7.6
+## Version: 0.7.8
 ## X-License: GPL-2.0-only
+## X-Copyright: Copyright (C) 2026 Nidjo
 ## SavedVariables: GridAurasDB
 
 Core\Core.lua
@@ -38,6 +39,7 @@ Options\GridPanel.lua
 Options\SpellsPanel.lua
 Options\ProfilesPanel.lua
 Options\GeneralPanel.lua
+Options\GridShare.lua
 Options\Window.lua
 Options\PositionPopup.lua
 Options\Settings.lua
