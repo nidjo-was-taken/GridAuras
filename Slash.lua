@@ -8,8 +8,6 @@
 
 local ADDON, ns = ...
 
-local SOURCES = { cd = "cooldown", buff = "buff", debuff = "debuff" }
-
 local function YesNo(value)
     local L = ns.L
     return value and L["yes"] or L["no"]
@@ -22,10 +20,7 @@ local function PrintHelp()
     ns:Print(L["/ga unlock - unlock grids so they can be dragged"])
     ns:Print(L["/ga lock - lock grids"])
     ns:Print(L["/ga status - show state and tracked spells"])
-    ns:Print(L["/ga test cd|buff|debuff <spellID> ... - replace the spells of the first grid of that kind (saved)"])
     ns:Print(L["/ga or /ga options - open the options window"])
-    ns:Print(L["/ga reset - reset the current profile to three empty grids"])
-    ns:Print(L["/ga reset druid - reset the current profile to the druid test grids"])
     ns:Print(L["/ga ranks - scan every spell ID again to find all ranks"])
     ns:Print(L["/ga scale reset - options window back to 100%"])
     ns:Print(L["/ga minimap - show or hide the minimap button"])
@@ -81,42 +76,6 @@ local function PrintStatus()
     end
 end
 
-local function ParseIDs(text)
-    local ids = {}
-    for word in string.gmatch(text, "%S+") do
-        local id = tonumber(word)
-        if id and id > 0 and id == math.floor(id) then
-            ids[#ids + 1] = id
-        end
-    end
-    return ids
-end
-
-local function RunTest(rest)
-    local L = ns.L
-    local kind, list = string.match(rest, "^(%S*)%s*(.-)$")
-    local source = SOURCES[string.lower(kind or "")]
-    if not source then
-        ns:Print(L["Use /ga test cd|buff|debuff <spellID> ..."])
-        return
-    end
-    local ids = ParseIDs(list or "")
-    if #ids == 0 then
-        ns:Print(L["No valid spell IDs given."])
-        return
-    end
-    local grid = ns.DB.FindGrid(ns.DB.profile, source)
-    if not grid then
-        ns:Print(string.format(L["No grid of kind %s in this profile."], source))
-        return
-    end
-    local spec = ns.Defaults.TEST_GRIDS[source]
-    ns.DB.ReplaceEntries(grid, ids, spec.override or { inactive = "hide" })
-    ns.Grids.Sync(false)
-    ns:Print(string.format(L["Grid \"%s\" now tracks %d spells."], grid.name, #ids))
-    ns.RankCache.Start(false)
-end
-
 local waitingForRanks = false
 local function OnRanksUpdated()
     if waitingForRanks then
@@ -147,19 +106,6 @@ local function HandleCommand(message)
         ns:Print(L["Grids locked."])
     elseif command == "status" then
         PrintStatus()
-    elseif command == "test" then
-        RunTest(rest or "")
-    elseif command == "reset" then
-        local kind = string.lower(rest or "")
-        ns.DB.ResetCurrentProfile(kind)
-        ns.Grids.Sync(false)
-        ns.RankCache.Start(false)
-        if kind == "druid" then
-            ns:Print(string.format(L["Profile \"%s\" reset to the druid test grids."], tostring(ns.DB.profileName)))
-        else
-            ns:Print(string.format(L["Profile \"%s\" reset to the default grids."], tostring(ns.DB.profileName)))
-        end
-        ns.Options.Refresh()
     elseif command == "scale" and string.lower(rest or "") == "reset" then
         ns.Options.SetScale(1)
         ns:Print(L["Options window scale reset to 100%."])

@@ -166,16 +166,42 @@ function Schema.SanitizeText(text, default, hasDecimals)
     return result
 end
 
--- Returns a clean entry, or nil when the entry has no valid spell ID.
+-- Item entries (v0.7.5, cooldown grids only): { itemID } instead of a spell.
+function Schema.IsItem(entry)
+    return entry.itemID ~= nil
+end
+
+local function SanitizeTexts(texts)
+    texts = type(texts) == "table" and texts or {}
+    return {
+        count = Schema.SanitizeText(texts.count, Defaults.TEXTS.count, false),
+        time = Schema.SanitizeText(texts.time, Defaults.TEXTS.time, true),
+    }
+end
+
+-- Returns a clean entry, or nil when the entry has no valid spell ID (or,
+-- for an item, no valid item ID or a grid other than cooldowns).
 function Schema.SanitizeEntry(entry, source)
     if type(entry) ~= "table" then
         return nil
+    end
+    if entry.itemID ~= nil then
+        local itemID = PositiveInteger(entry.itemID)
+        if not itemID or source ~= "cooldown" then
+            return nil
+        end
+        return {
+            uid = PositiveInteger(entry.uid),
+            itemID = itemID,
+            inactive = Schema.InactiveFor(entry.inactive, source),
+            glow = ns.Glow.Sanitize(entry.glow),
+            texts = SanitizeTexts(entry.texts),
+        }
     end
     local spellID = PositiveInteger(entry.spellID)
     if not spellID then
         return nil
     end
-    local texts = type(entry.texts) == "table" and entry.texts or {}
     local extra = {}
     if type(entry.extraIDs) == "table" then
         for i = 1, #entry.extraIDs do
@@ -191,13 +217,12 @@ function Schema.SanitizeEntry(entry, source)
         -- Cooldowns are shared by every rank: never "exact ID" there (v0.7.1d).
         exactID = source ~= "cooldown" and Boolean(entry.exactID, false),
         extraIDs = extra,
+        -- A missing field (saves and strings before v0.7.5) stays true; new
+        -- buff entries get false (Defaults.NewEntry).
         onlyMine = (source == "debuff") or Boolean(entry.onlyMine, true),
         inactive = Schema.InactiveFor(entry.inactive, source),
         glow = ns.Glow.Sanitize(entry.glow),
-        texts = {
-            count = Schema.SanitizeText(texts.count, Defaults.TEXTS.count, false),
-            time = Schema.SanitizeText(texts.time, Defaults.TEXTS.time, true),
-        },
+        texts = SanitizeTexts(entry.texts),
     }
 end
 
@@ -234,7 +259,8 @@ function Schema.SanitizeGrid(grid)
         perLine = Integer(grid.perLine, d.perLine, 0, 40),
         align = OneOf(grid.align, Schema.ALIGNS, d.align),
         dimAlpha = Number(grid.dimAlpha, d.dimAlpha, 0, 1),
-        tooltips = Boolean(grid.tooltips, d.tooltips),
+        -- Missing field (before v0.7.5) = true; new grids get false.
+        tooltips = Boolean(grid.tooltips, true),
         iconStyle = OneOf(grid.iconStyle, Schema.ICON_STYLES, d.iconStyle),
         dispelBorder = Boolean(grid.dispelBorder, false),
         compactMissing = Boolean(grid.compactMissing, d.compactMissing),

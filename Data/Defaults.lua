@@ -6,8 +6,8 @@
 
 -- Default tables. The shapes follow the saved-data schema in PLAN.md so the
 -- same code can read saved grids from v0.4 on.
--- New installs get BuildStarterProfile (three empty grids). The druid test
--- grids below stay available through "/ga reset druid".
+-- New installs, new and reset profiles get BuildStarterProfile (no grids,
+-- v0.7.6).
 
 local ADDON, ns = ...
 
@@ -54,7 +54,18 @@ function Defaults.NewEntry(uid, spellID)
         spellID = spellID,
         exactID = false,
         extraIDs = {},
-        onlyMine = true,
+        onlyMine = false,        -- v0.7.5 default (debuff entries are always mine)
+        inactive = "hide",
+        texts = CopyTable(Defaults.TEXTS),
+        glow = ns.Glow.NewDefault(),
+    }
+end
+
+-- Item entry (v0.7.5, cooldown grids only).
+function Defaults.NewItemEntry(uid, itemID)
+    return {
+        uid = uid,
+        itemID = itemID,
         inactive = "hide",
         texts = CopyTable(Defaults.TEXTS),
         glow = ns.Glow.NewDefault(),
@@ -75,7 +86,7 @@ function Defaults.NewGrid(uid, name, source)
         perLine = 8,
         align = "START",
         dimAlpha = 0.35,
-        tooltips = true,
+        tooltips = false,        -- v0.7.5 default
         iconStyle = "flat",
         dispelBorder = false,
         compactMissing = true,   -- v0.7.1: "Show when missing" icons slide together (one line)
@@ -83,116 +94,7 @@ function Defaults.NewGrid(uid, name, source)
     }
 end
 
--- Hard-coded druid test grids (v0.1 to v0.3). IDs checked in game through
--- /ga status; the rank scan adds the other ranks.
---
--- Cooldowns (v0.1):
---   22812 Barkskin (fixed)            5211 Bash (ranks 6798, 8983)
---   5215  Prowl (decimals below 5 s)  1850 Dash          29166 Innervate (fixed)
--- Buffs (v0.2):
---   1126  Mark of the Wild (fixed, any caster)   467 Thorns
---   774   Rejuvenation (decimals below 5 s)      16870 Clearcasting (Omen of Clarity)
--- Target debuffs (v0.3), always mine:
---   770   Faerie Fire (fixed)          8921 Moonfire (decimals below 5 s)
---   1235827 Lacerate (stack count; Forever ID)   1822 Rake   99 Demoralizing Roar
-Defaults.TEST_GRIDS = {
-    cooldown = {
-        uid = 1, name = "Cooldowns", y = -180,
-        list = {
-            { spellID = 22812, inactive = "dim" },
-            { spellID = 5211, inactive = "hide" },
-            { spellID = 5215, inactive = "hide", decimalsBelow = 5 },
-            { spellID = 1850, inactive = "hide" },
-            { spellID = 29166, inactive = "dim" },
-        },
-    },
-    buff = {
-        uid = 2, name = "Buffs", y = -130,
-        list = {
-            { spellID = 1126, inactive = "dim", onlyMine = false },
-            { spellID = 467, inactive = "hide" },
-            { spellID = 774, inactive = "hide", decimalsBelow = 5 },
-            { spellID = 16870, inactive = "hide" },
-        },
-        -- /ga test buff: compact, any caster
-        override = { inactive = "hide", onlyMine = false },
-    },
-    debuff = {
-        uid = 3, name = "Target debuffs", y = -80, visibility = "target",
-        list = {
-            { spellID = 770, inactive = "dim" },
-            { spellID = 8921, inactive = "hide", decimalsBelow = 5 },
-            { spellID = 1235827, inactive = "hide" },
-            { spellID = 1822, inactive = "hide" },
-            { spellID = 99, inactive = "hide" },
-        },
-    },
-}
-
--- Builds the hard-coded test grid for `source` ("cooldown", "buff" or
--- "debuff"). `spellIDs` (optional) replaces the default list for the session.
-function Defaults.BuildTestGrid(source, spellIDs)
-    local L = ns.L
-    local spec = assert(Defaults.TEST_GRIDS[source], "unknown source")
-    local grid = Defaults.NewGrid(spec.uid, L[spec.name], source)
-    grid.y = spec.y
-    grid.visibility = spec.visibility or grid.visibility
-    local list = spec.list
-    if spellIDs then
-        local override = spec.override or { inactive = "hide" }
-        list = {}
-        for i = 1, #spellIDs do
-            list[i] = { spellID = spellIDs[i], inactive = override.inactive, onlyMine = override.onlyMine }
-        end
-    end
-    for i = 1, #list do
-        local item = list[i]
-        local entry = Defaults.NewEntry(i, item.spellID)
-        entry.inactive = item.inactive
-        if item.onlyMine ~= nil then
-            entry.onlyMine = item.onlyMine
-        end
-        if source == "debuff" then
-            entry.onlyMine = true
-        end
-        if item.decimalsBelow then
-            entry.texts.time.decimalsBelow = item.decimalsBelow
-        end
-        grid.entries[i] = entry
-    end
-    return grid
-end
-
--- The three druid test grids, top to bottom ("/ga reset druid").
-function Defaults.BuildDruidTestProfile()
-    local grids = {
-        Defaults.BuildTestGrid("debuff"),
-        Defaults.BuildTestGrid("buff"),
-        Defaults.BuildTestGrid("cooldown"),
-    }
-    local maxUID = 0
-    for i = 1, #grids do
-        local grid = grids[i]
-        grid.nextEntryUID = #grid.entries + 1
-        if grid.uid > maxUID then
-            maxUID = grid.uid
-        end
-    end
-    return { nextUID = maxUID + 1, grids = grids }
-end
-
--- Profile for a new install: three empty grids, one per source, top to bottom.
+-- Profile for a new install, a new profile and a reset: no grids (v0.7.6).
 function Defaults.BuildStarterProfile()
-    local L = ns.L
-    local debuffs = Defaults.NewGrid(1, L["Target debuffs"], "debuff")
-    debuffs.y, debuffs.visibility = -80, "target"
-    local buffs = Defaults.NewGrid(2, L["Buffs"], "buff")
-    buffs.y = -130
-    local cooldowns = Defaults.NewGrid(3, L["Cooldowns"], "cooldown")
-    cooldowns.y = -180
-    local grids = { debuffs, buffs, cooldowns }
-    for i = 1, #grids do
-        grids[i].nextEntryUID = 1
-    end
-    return { nextUID = 4, grids = grids }
+    return { nextUID = 1, grids = {} }
 end

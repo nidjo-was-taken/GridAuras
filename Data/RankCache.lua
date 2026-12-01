@@ -99,7 +99,7 @@ local function CollectTargets(scannedNames)
         local entries = grids[i].entries
         for j = 1, #entries do
             local entry = entries[j]
-            if not entry.exactID then
+            if not entry.exactID and entry.spellID then   -- items (v0.7.5) have no ranks
                 local name = Compat.GetSpellName(entry.spellID)
                 local key = Ranks.NormalizeName(name)
                 if key and not scannedNames[key] and not targets[name] then

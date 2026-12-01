@@ -176,25 +176,6 @@ function DB.FindGrid(profile, source)
     return nil
 end
 
--- Replaces the entries of `grid` with new entries for `spellIDs`, using the
--- `template` fields (inactive, onlyMine). Entry uids keep increasing.
-function DB.ReplaceEntries(grid, spellIDs, template)
-    local entries = {}
-    for i = 1, #spellIDs do
-        local entry = ns.Defaults.NewEntry(grid.nextEntryUID, spellIDs[i])
-        grid.nextEntryUID = grid.nextEntryUID + 1
-        entry.inactive = template.inactive or "hide"
-        if template.onlyMine ~= nil then
-            entry.onlyMine = template.onlyMine
-        end
-        if grid.source == "debuff" then
-            entry.onlyMine = true
-        end
-        entries[i] = entry
-    end
-    grid.entries = entries
-end
-
 ------------------------------------------------------------------------------
 -- Profiles (pure). Errors are returned as codes; DB.ErrorText turns them
 -- into messages.
@@ -411,11 +392,9 @@ function DB:OnEnable()
     DB.profileName, DB.profile = DB.ResolveProfile(DB.db, DB.charKey, ns.Defaults.BuildStarterProfile)
 end
 
--- Resets the current profile and returns it. `kind` "druid" loads the druid
--- test grids; anything else the three empty starter grids.
-function DB.ResetCurrentProfile(kind)
-    local seed = (kind == "druid") and ns.Defaults.BuildDruidTestProfile or ns.Defaults.BuildStarterProfile
-    DB.profile = DB.ResetProfile(DB.db, DB.profileName, seed)
+-- Resets the current profile (no grids left) and returns it.
+function DB.ResetCurrentProfile()
+    DB.profile = DB.ResetProfile(DB.db, DB.profileName, ns.Defaults.BuildStarterProfile)
     return DB.profile
 end
 
@@ -473,6 +452,17 @@ function DB.SelectProfile(name)
         ReloadProfile()
     end
     return result, err
+end
+
+-- "Reset profile" (options) and /ga reset: removes every grid of the
+-- active profile and applies it live. Returns the profile name.
+function DB.ResetActiveProfile()
+    if not DB.CanChangeProfiles() then
+        return nil, "locked"
+    end
+    DB.ResetCurrentProfile()
+    ReloadProfile()
+    return DB.profileName
 end
 
 function DB.NewProfile(name)

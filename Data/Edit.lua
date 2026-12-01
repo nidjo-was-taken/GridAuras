@@ -97,7 +97,7 @@ end
 ------------------------------------------------------------------------------
 -- Entries
 
--- Adds an entry for `spellID`. Returns entry, or nil and a reason:
+-- Adds a spell entry for `spellID`. Returns entry, or nil and a reason:
 -- "invalid", "duplicate" or "full".
 function Edit.AddEntry(grid, spellID)
     if type(spellID) ~= "number" or spellID < 1 or spellID ~= math.floor(spellID) then
@@ -117,6 +117,27 @@ function Edit.AddEntry(grid, spellID)
     if grid.source == "debuff" then
         entry.onlyMine = true
     end
+    grid.entries[#grid.entries + 1] = entry
+    return entry
+end
+
+-- Adds an item entry (cooldown grids only). Returns entry, or nil and a
+-- reason: "invalid", "duplicate" or "full".
+function Edit.AddItem(grid, itemID)
+    if grid.source ~= "cooldown" or type(itemID) ~= "number" or itemID < 1 or itemID ~= math.floor(itemID) then
+        return nil, "invalid"
+    end
+    for i = 1, #grid.entries do
+        if grid.entries[i].itemID == itemID then
+            return nil, "duplicate"
+        end
+    end
+    if #grid.entries >= Edit.MAX_ENTRIES then
+        return nil, "full"
+    end
+    local uid = grid.nextEntryUID or 1
+    grid.nextEntryUID = uid + 1
+    local entry = Defaults.NewItemEntry(uid, itemID)
     grid.entries[#grid.entries + 1] = entry
     return entry
 end

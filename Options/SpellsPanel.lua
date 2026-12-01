@@ -64,6 +64,9 @@ local function FontOptions()
 end
 
 local function IsKnownForGrid(grid, entry)
+    if entry.itemID then
+        return ns.Items.IsOwned(ns.Items.API, entry.itemID)
+    end
     if not Ranks.NeedsKnownSpell(grid.source) then
         return true
     end
@@ -369,16 +372,121 @@ function SpellsPanel.Create(parent)
     end)
 
     ----------------------------------------------------------------------
+    -- Items (v0.7.5, cooldown grids only): a list of the usable items the
+    -- character has equipped or in the bags.
+
+    -- "---- or ----" between the spell box and the item button.
+    c.orRow = CreateFrame("Frame", nil, panel)
+    c.orRow:SetSize(LEFT_WIDTH, 14)
+    c.orRow:SetPoint("TOPLEFT", c.box, "BOTTOMLEFT", 0, -10)
+    local orText = W.LineLabel(c.orRow, L["or"], "GameFontDisableSmall")
+    orText:SetPoint("CENTER")
+    local orLeft = W.Separator(c.orRow)
+    orLeft:SetPoint("LEFT", c.orRow, "LEFT", 0, 0)
+    orLeft:SetPoint("RIGHT", orText, "LEFT", -8, 0)
+    local orRight = W.Separator(c.orRow)
+    orRight:SetPoint("LEFT", orText, "RIGHT", 8, 0)
+    orRight:SetPoint("RIGHT", c.orRow, "RIGHT", 0, 0)
+    -- Full width, under the "or" row (cooldown grids only; SetGrid moves
+    -- the preview row below it); the list opens under it.
+    c.itemButton = W.Button(panel, L["Add an item equipped or in your bags"], LEFT_WIDTH, nil, "primary")
+    c.itemButton:SetPoint("TOPLEFT", c.orRow, "BOTTOMLEFT", 0, -10)
+
+    local itemPicker = CreateFrame("Frame", nil, panel)
+    itemPicker:SetPoint("TOPLEFT", c.itemButton, "BOTTOMLEFT", 0, -2)
+    itemPicker:SetSize(LEFT_WIDTH, SUGGESTION_ROWS * 22 + 2 + 20)
+    itemPicker:SetFrameLevel(panel:GetFrameLevel() + 40)
+    W.Backdrop(itemPicker, { 0.07, 0.07, 0.09, 0.99 }, W.COLORS.accent)
+    itemPicker:EnableMouse(true)
+    itemPicker:Hide()
+    c.itemPicker = itemPicker
+
+    local function AddItem(item)
+        if not grid then
+            return
+        end
+        local added, reason = Edit.AddItem(grid, item.itemID)
+        itemPicker:Hide()
+        if not added then
+            if reason == "duplicate" then
+                ShowMessage(L["This item is already in the grid."])
+            elseif reason == "full" then
+                ShowMessage(L["This grid is full."])
+            end
+            return
+        end
+        selectedUID = added.uid
+        Changed(true)
+    end
+
+    local itemList = W.List(itemPicker, LEFT_WIDTH - 2, SUGGESTION_ROWS, 22, function(row, item)
+        row.icon:SetTexture(ns.Items.GetIcon(item.itemID) or 134400)
+        row.text:SetText(ns.Items.GetName(item.itemID) or string.format(L["Item %d"], item.itemID))
+        row.text:SetTextColor(0.92, 0.92, 0.92)
+        row.right:SetText(item.equipped and L["equipped"] or L["in bags"])
+    end, AddItem)
+    itemList:SetPoint("TOPLEFT", 1, -1)
+    local pickerStatus = W.LineLabel(itemPicker, "", "GameFontDisableSmall")
+    pickerStatus:SetPoint("BOTTOMLEFT", 6, 4)
+    pickerStatus:SetPoint("BOTTOMRIGHT", -6, 4)
+
+    local function RefreshPicker()
+        if not itemPicker:IsShown() or not grid then
+            return
+        end
+        local skip = {}
+        for i = 1, #grid.entries do
+            if grid.entries[i].itemID then
+                skip[grid.entries[i].itemID] = true
+            end
+        end
+        local items = ns.Items.CollectUsable(ns.Items.API, skip)
+        itemList:SetItems(items, nil)
+        if #items == 0 then
+            pickerStatus:SetText(L["No other usable item equipped or in your bags."])
+        else
+            pickerStatus:SetText(L["Click an item to add it."])
+        end
+    end
+    -- Bags, equipment and item names loading: one refresh per frame.
+    local pickerRefresh = ns.Events:NewCoalescer(function()
+        RefreshPicker()
+        if panel:IsShown() and grid and grid.source == "cooldown" then
+            panel:SetGrid(grid)      -- item names in the list and the title
+        end
+    end)
+    ns.Events:On("BAG_UPDATE_DELAYED", pickerRefresh.Request)
+    ns.Events:On("PLAYER_EQUIPMENT_CHANGED", pickerRefresh.Request)
+    ns.Events:On("GET_ITEM_INFO_RECEIVED", pickerRefresh.Request)
+
+    c.itemButton:SetScript("OnClick", function()
+        if itemPicker:IsShown() then
+            itemPicker:Hide()
+        else
+            HideSuggestions()
+            W.ClosePopup()
+            itemPicker:Show()
+            RefreshPicker()
+        end
+    end)
+
+    ----------------------------------------------------------------------
     -- Spell list
 
     local listLabel = W.LineLabel(panel, L["Spells in this grid"], "GameFontNormalSmall")
     listLabel:SetPoint("TOPLEFT", c.preview, "BOTTOMLEFT", 0, -10)
     c.list = W.List(panel, LEFT_WIDTH, 11, 24, function(row, item)
-        row.icon:SetTexture(Compat.GetSpellTexture(item.spellID) or 134400)
-        local name = Compat.GetSpellName(item.spellID) or L["Unknown spell ID"]
-        row.text:SetText(string.format("%s (%d)", name, item.spellID))
+        if item.itemID then
+            row.icon:SetTexture(ns.Items.GetIcon(item.itemID) or 134400)
+            local name = ns.Items.GetName(item.itemID) or string.format(L["Item %d"], item.itemID)
+            row.text:SetText(string.format("%s (%d)", name, item.itemID))
+        else
+            row.icon:SetTexture(Compat.GetSpellTexture(item.spellID) or 134400)
+            local name = Compat.GetSpellName(item.spellID) or L["Unknown spell ID"]
+            row.text:SetText(string.format("%s (%d)", name, item.spellID))
+        end
         if grid and not IsKnownForGrid(grid, item) then
-            row.right:SetText(L["not known"])
+            row.right:SetText(item.itemID and L["not owned"] or L["not known"])
         else
             row.right:SetText(ns.Schema.IsFixed(item) and L["fixed"] or L["compact"])
         end
@@ -881,27 +989,49 @@ function SpellsPanel.Create(parent)
             end
             return
         end
-        local name = Compat.GetSpellName(entry.spellID) or L["Unknown spell ID"]
-        local title = string.format("%s (%d)", name, entry.spellID)
-        if not IsKnownForGrid(grid, entry) then
-            title = title .. "  " .. L["(not known by this character: hidden)"]
+        local isItem = entry.itemID ~= nil
+        local title
+        if isItem then
+            local name = ns.Items.GetName(entry.itemID) or string.format(L["Item %d"], entry.itemID)
+            title = string.format("%s (%d)", name, entry.itemID)
+            if not IsKnownForGrid(grid, entry) then
+                title = title .. "  " .. L["(not equipped nor in the bags: hidden)"]
+            end
+        else
+            local name = Compat.GetSpellName(entry.spellID) or L["Unknown spell ID"]
+            title = string.format("%s (%d)", name, entry.spellID)
+            if not IsKnownForGrid(grid, entry) then
+                title = title .. "  " .. L["(not known by this character: hidden)"]
+            end
         end
         c.title:SetText(title)
+        right.title:SetText(isItem and L["Selected item"] or L["Selected spell"])
+        c.inactive.label:SetText(isItem and L["When the item is ready"] or L["When the spell is not active"])
         c.inactive:SetOptions(InactiveOptions())
         c.inactive:SetValue(entry.inactive)
         c.onlyMine:SetShown(grid.source == "buff")
         c.onlyMine:SetValue(entry.onlyMine)
         -- Cooldowns are shared by every rank of a spell: no "No other ranks"
-        -- there (v0.7.1d); the extra IDs move up into that row.
+        -- there (v0.7.1d); the extra IDs move up into that row. Items have
+        -- no ranks and no extra IDs.
         local isCooldown = grid.source == "cooldown"
         c.exactID:SetShown(not isCooldown)
         c.exactID:SetValue(entry.exactID)
+        extraLabel:SetShown(not isItem)
+        c.extra:SetShown(not isItem)
+        c.ranks:SetShown(not isItem)
         extraLabel:ClearAllPoints()
         extraLabel:SetPoint("TOPLEFT", isCooldown and c.inactive or c.onlyMine, "BOTTOMLEFT", 0, -6)
-        c.extra:SetValue(Edit.FormatIDList(entry.extraIDs))
-        familyProviders.cache = ns.RankCache.cache
-        local family = Ranks.BuildFamily(entry, familyProviders)
-        c.ranks:SetText(string.format(L["Matched IDs: %s"], Ranks.FormatList(family, 24)))
+        c.textSelector:ClearAllPoints()
+        c.textSelector:SetPoint("TOPLEFT", isItem and c.inactive or c.ranks, "BOTTOMLEFT", 0, isItem and -10 or -6)
+        if isItem then
+            c.ranks:SetText("")
+        else
+            c.extra:SetValue(Edit.FormatIDList(entry.extraIDs))
+            familyProviders.cache = ns.RankCache.cache
+            local family = Ranks.BuildFamily(entry, familyProviders)
+            c.ranks:SetText(string.format(L["Matched IDs: %s"], Ranks.FormatList(family, 24)))
+        end
 
         c.textSelector:SetSegmentText("count", grid.source == "cooldown" and L["Charges"] or L["Stack count"])
         c.textSelector:SetActive(textKey)
@@ -939,8 +1069,23 @@ function SpellsPanel.Create(parent)
         if newGrid ~= grid then
             selectedUID = nil
             HideSuggestions()
+            itemPicker:Hide()
         end
         grid = newGrid
+        -- "Add an item": cooldown grids only (no order note there).
+        local isCooldown = grid.source == "cooldown"
+        c.itemButton:SetShown(isCooldown)
+        c.orRow:SetShown(isCooldown)
+        -- Cooldown grids: the item button sits under the add box and the
+        -- preview row moves below it.
+        c.preview:ClearAllPoints()
+        c.preview:SetPoint("TOPLEFT", isCooldown and c.itemButton or c.box, "BOTTOMLEFT", 0, -6)
+        orderNote:SetShown(not isCooldown)
+        listLabel:SetText(isCooldown and L["Spells and items in this grid"] or L["Spells in this grid"])
+        if not isCooldown then
+            itemPicker:Hide()
+        end
+
         local index = Edit.FindIndex(grid.entries, selectedUID)
         local newEntry = index and grid.entries[index] or nil
         if newEntry ~= entry then
@@ -955,6 +1100,7 @@ function SpellsPanel.Create(parent)
     panel:SetScript("OnHide", function()
         c.ClosePicker()
         HideSuggestions()
+        itemPicker:Hide()
     end)
 
     panel:Hide()

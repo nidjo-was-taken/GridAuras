@@ -20,6 +20,7 @@
 local ADDON, ns = ...
 local Events, Compat, Layout, Ranks = ns.Events, ns.Compat, ns.Layout, ns.Ranks
 local Glow, GlowRender = ns.Glow, ns.GlowRender
+local Items = ns.Items
 
 local CooldownGrid = ns:NewModule("CooldownGrid")
 ns.CooldownGrid = CooldownGrid
@@ -46,12 +47,18 @@ end
 
 local function OnEnter(button)
     local owner = button.owner
-    if not owner.grid or not owner.grid.tooltips or ns.Holder.unlocked or not button.queryID then
+    if not owner.grid or not owner.grid.tooltips or ns.Holder.unlocked or not (button.queryID or button.itemID) then
         return
     end
     -- Owning by UIParent at the cursor avoids SetOwner refusals seen in game.
     if pcall(GameTooltip.SetOwner, GameTooltip, UIParent, "ANCHOR_CURSOR") then
-        if pcall(GameTooltip.SetSpellByID, GameTooltip, button.queryID) then
+        local ok
+        if button.itemID then
+            ok = pcall(GameTooltip.SetItemByID, GameTooltip, button.itemID)
+        else
+            ok = pcall(GameTooltip.SetSpellByID, GameTooltip, button.queryID)
+        end
+        if ok then
             GameTooltip:Show()
         end
     end
@@ -138,6 +145,14 @@ function Instance:CreateButton()
             pcall(binding.SetZeroDurationText, binding, "")
             pcall(binding.SetExpiredText, binding, "")
             button.binding = binding
+        end
+    end
+    -- Item cooldowns come as start / duration: our own duration object,
+    -- refilled on each update, feeds the swipe, the text and the glow curve.
+    if C_DurationUtil and C_DurationUtil.CreateDuration then
+        local ok, duration = pcall(C_DurationUtil.CreateDuration)
+        if ok and duration then
+            button.itemDuration = duration
         end
     end
 
@@ -229,16 +244,29 @@ end
 
 function Instance:ConfigureButton(button, entry)
     button.entry = entry
-    button.family = Ranks.BuildFamily(entry, providers, button.family)
-    button.queryID = Ranks.PickCooldownID(entry, button.family, providers)
-    -- Known-spell rule: a cooldown the character cannot cast is not shown.
-    button.valid = Compat.GetSpellName(entry.spellID) ~= nil
-        and Ranks.IsFamilyKnown(button.family, providers.isKnown)
+    if entry.itemID then
+        -- Items (v0.7.5): shown only while equipped or in the bags.
+        button.itemID = entry.itemID
+        button.queryID = nil
+        button.owned = Items.IsOwned(Items.API, entry.itemID)
+        button.valid = button.owned
+    else
+        button.itemID = nil
+        button.family = Ranks.BuildFamily(entry, providers, button.family)
+        button.queryID = Ranks.PickCooldownID(entry, button.family, providers)
+        -- Known-spell rule: a cooldown the character cannot cast is not shown.
+        button.valid = Compat.GetSpellName(entry.spellID) ~= nil
+            and Ranks.IsFamilyKnown(button.family, providers.isKnown)
+    end
 
     local size = self.metrics.size
     button:SetSize(size, size)
     ns.IconStyle.ApplySkin(button, button.skin, self.grid.iconStyle, "cooldown", size, self.pixel)
-    button.icon:SetTexture(Compat.GetSpellTexture(button.queryID) or 134400)
+    if button.itemID then
+        button.icon:SetTexture(Items.GetIcon(button.itemID) or 134400)
+    else
+        button.icon:SetTexture(Compat.GetSpellTexture(button.queryID) or 134400)
+    end
 
     ns.IconStyle.ApplyText(button.countText, entry.texts.count, button)
     ns.IconStyle.ApplyText(button.timeText, entry.texts.time, button)
@@ -254,14 +282,22 @@ function Instance:ConfigureButton(button, entry)
     button.cooldown:Clear()
 
     local maxCharges = 0
-    if C_Spell.GetSpellCharges then
-        local ok, info = pcall(C_Spell.GetSpellCharges, button.queryID)
-        if ok and info and type(info.maxCharges) == "number" and not Compat.IsSecret(info.maxCharges) then
-            maxCharges = info.maxCharges
+    if button.itemID then
+        -- Items: quantity (or charges) unless the item is equippable.
+        button.hasCharges = false
+        button.showItemCount = not Items.IsEquippable(button.itemID)
+        button.countText:SetShown(button.showItemCount and entry.texts.count.show ~= false)
+    else
+        if C_Spell.GetSpellCharges then
+            local ok, info = pcall(C_Spell.GetSpellCharges, button.queryID)
+            if ok and info and type(info.maxCharges) == "number" and not Compat.IsSecret(info.maxCharges) then
+                maxCharges = info.maxCharges
+            end
         end
+        button.hasCharges = maxCharges > 1
+        button.showItemCount = false
+        button.countText:SetShown(button.hasCharges and entry.texts.count.show ~= false)
     end
-    button.hasCharges = maxCharges > 1
-    button.countText:SetShown(button.hasCharges and entry.texts.count.show ~= false)
 
     button.visible = nil
     self:ApplyMouse(button)
@@ -270,13 +306,46 @@ function Instance:ConfigureButton(button, entry)
     self:ConfigureGlow(button)
 end
 
+-- Item state (v0.7.5): presence, count and cooldown. Returns onCooldown and
+-- the duration object (nil while "on hold" or ready). A change of presence
+-- asks the grid for a new layout.
+function Instance:ReadItem(button)
+    local itemID = button.itemID
+    local owned = Items.IsOwned(Items.API, itemID)
+    if owned ~= button.owned then
+        button.owned = owned
+        button.valid = owned
+        self.needsRelayout = true
+    end
+    if not owned then
+        return false, nil
+    end
+    if button.showItemCount then
+        -- May be secret: passed to the widget untested.
+        local count = Items.GetCount(Items.API, itemID, true)
+        button.countText:SetText(count or "")
+    end
+    local state, start, length = Items.ReadCooldown(Items.API, itemID)
+    if state == Items.COOLDOWN then
+        local duration = button.itemDuration
+        if duration and pcall(duration.SetTimeFromStart, duration, start, length) then
+            return true, duration
+        end
+        return true, nil
+    end
+    return state == Items.HOLD, nil
+end
+
 -- Updates one button. Returns true when its visibility changed.
 function Instance:UpdateButton(button)
     local entry = button.entry
     local id = button.queryID
     local onCooldown, charging = false, false
+    local duration
 
-    if button.valid then
+    if button.itemID then
+        onCooldown, duration = self:ReadItem(button)
+    elseif button.valid then
         local ok, info = pcall(C_Spell.GetSpellCooldown, id)
         if ok and info then
             onCooldown = IsTrue(info.isActive) and not IsTrue(info.isOnGCD)
@@ -295,8 +364,9 @@ function Instance:UpdateButton(button)
         end
     end
 
-    local duration
-    if onCooldown then
+    if button.itemID then
+        -- duration set by ReadItem
+    elseif onCooldown then
         local ok, value = pcall(C_Spell.GetSpellCooldownDuration, id, true)
         if ok then
             duration = value
@@ -370,6 +440,12 @@ function Instance:UpdateAll()
             layoutChanged = true
         end
     end
+    if self.needsRelayout then
+        -- An item came or went: the grid is sized again (no allocation).
+        self.needsRelayout = false
+        self:ComputeMetrics()
+        layoutChanged = true
+    end
     if layoutChanged then
         self:ApplyLayout()
     end
@@ -404,12 +480,17 @@ end
 
 local scratchFamily = {}
 
--- Entries that will be shown: the spell exists and the character knows it.
+-- Entries that will be shown: the spell exists and the character knows it,
+-- or the item is equipped or in the bags.
 local function CountValidEntries(grid)
     local n = 0
     for i = 1, #grid.entries do
         local entry = grid.entries[i]
-        if Compat.GetSpellName(entry.spellID) then
+        if entry.itemID then
+            if Items.IsOwned(Items.API, entry.itemID) then
+                n = n + 1
+            end
+        elseif Compat.GetSpellName(entry.spellID) then
             Ranks.BuildFamily(entry, providers, scratchFamily)
             if Ranks.IsFamilyKnown(scratchFamily, providers.isKnown) then
                 n = n + 1
@@ -417,6 +498,11 @@ local function CountValidEntries(grid)
         end
     end
     return n
+end
+
+function Instance:ComputeMetrics()
+    Layout.Compute(self.grid, CountValidEntries(self.grid), self.metrics)
+    self.holder:SetSize(self.metrics.width, self.metrics.height)
 end
 
 -- (Re)builds from `grid` (a saved grid table). Our frames are not
@@ -434,8 +520,8 @@ function Instance:Build(grid)
     ns.Spellbook.Scan(spellbookIDs)
     providers.cache = ns.RankCache.cache
     self.pixel = ns.IconStyle.PixelSize(self.holder)
-    Layout.Compute(grid, CountValidEntries(grid), self.metrics)
-    self.holder:SetSize(self.metrics.width, self.metrics.height)
+    self.needsRelayout = false
+    self:ComputeMetrics()
 
     local entries, buttons = grid.entries, self.buttons
     for i = 1, #entries do
@@ -478,7 +564,13 @@ function Instance:GetStatusLines()
         local button = self.buttons[i]
         local entry = button.entry
         local name = Compat.GetSpellName(entry.spellID)
-        if name then
+        if entry.itemID then
+            lines[#lines + 1] = string.format(L["  %d. item %s (%d): equipped or in the bags: %s"],
+                i, Items.GetName(entry.itemID) or "?", entry.itemID, button.owned and L["yes"] or L["no"])
+            if entry.glow and entry.glow.enabled then
+                lines[#lines + 1] = GlowRender.StatusLine(button.glowPlan, button.glowUsable == true, nil)
+            end
+        elseif name then
             local used = string.format("%s (%d)", Compat.GetSpellName(button.queryID) or "?", button.queryID)
             local known = Compat.IsSpellKnown(button.queryID) and L["yes"] or L["no"]
             lines[#lines + 1] = string.format(L["  %d. %s (%d) -> using %s, known: %s, ranks: %s"],
@@ -518,6 +610,10 @@ function CooldownGrid:OnEnable()
     Events:On("SPELL_UPDATE_COOLDOWN", requestUpdate.Request)
     Events:On("SPELL_UPDATE_CHARGES", requestUpdate.Request)
     Events:On("PLAYER_ENTERING_WORLD", requestUpdate.Request)
+    -- Items (v0.7.5): cooldowns, bag contents and equipment.
+    Events:On("BAG_UPDATE_COOLDOWN", requestUpdate.Request)
+    Events:On("BAG_UPDATE_DELAYED", requestUpdate.Request)
+    Events:On("PLAYER_EQUIPMENT_CHANGED", requestUpdate.Request)
     Events:On("GA_STATE_CHANGED", ForEach("OnStateChanged"))
     Events:On("GA_LOCK_CHANGED", ForEach("OnLockChanged"))
 end

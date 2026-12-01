@@ -101,22 +101,34 @@ function ProfilesPanel.Create(parent)
     nameBox:SetPoint("TOPLEFT", nameTitle, "BOTTOMLEFT", 0, -6)
 
     local create = W.Button(right, L["New"], nil, function()
+        -- The new profile becomes active at once: refused in combat, like a switch.
+        if not DB.CanChangeProfiles() then
+            Report(status, nil, "locked")
+            return
+        end
         local result, err = DB.NewProfile(nameBox:GetText())
         if result then
             selected = result
             nameBox:SetValue("")
+            result, err = DB.SelectProfile(result)
         end
-        Report(status, result, err, L["Profile \"%s\" created with three empty grids."], tostring(result))
+        Report(status, result, err, L["Profile \"%s\" created (no grids) and active."], tostring(result))
     end, "primary")
     create:SetPoint("LEFT", nameBox, "RIGHT", 8, 0)
     local copy = W.Button(right, L["Copy"], nil, function()
+        -- The copy becomes active at once: refused in combat, like a switch.
+        if not DB.CanChangeProfiles() then
+            Report(status, nil, "locked")
+            return
+        end
         local from = DB.profileName
         local result, err = DB.CopyCurrentProfile(nameBox:GetText())
         if result then
             selected = result
             nameBox:SetValue("")
+            result, err = DB.SelectProfile(result)
         end
-        Report(status, result, err, L["Profile \"%s\" created as a copy of \"%s\"."], tostring(result), tostring(from))
+        Report(status, result, err, L["Profile \"%s\" created as a copy of \"%s\" and active."], tostring(result), tostring(from))
     end)
     copy:SetPoint("LEFT", create, "RIGHT", 4, 0)
     local rename = W.Button(right, L["Rename"], nil, function()
@@ -131,8 +143,14 @@ function ProfilesPanel.Create(parent)
         Report(status, result, err, L["Profile renamed to \"%s\"."], tostring(result))
     end)
     rename:SetPoint("LEFT", copy, "RIGHT", 4, 0)
+    -- v0.7.6: removes every grid of the active profile (click twice).
+    local reset = W.ConfirmButton(right, L["Reset profile"], 110, function()
+        local result, err = DB.ResetActiveProfile()
+        Report(status, result, err, L["Profile \"%s\" reset: no grids left."], tostring(result))
+    end)
+    reset:SetPoint("LEFT", rename, "RIGHT", 4, 0)
 
-    local help = W.Label(right, L["New: three empty grids. Copy: a copy of the active profile. Rename: the profile selected in the list."], "GameFontDisableSmall")
+    local help = W.Label(right, L["New: a profile without grids, made active. Copy: a copy of the active profile, made active. Rename: the profile selected in the list. Reset profile: removes every grid of the active profile."], "GameFontDisableSmall")
     help:SetPoint("TOPLEFT", nameBox, "BOTTOMLEFT", 0, -8)
     help:SetWidth(FIELD_WIDTH)
 
