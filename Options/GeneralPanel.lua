@@ -95,6 +95,12 @@ function GeneralPanel.Create(parent)
     end)
     minimap:SetPoint("TOPLEFT", line, "BOTTOMLEFT", 0, -12)
 
+    -- Help tooltips (v0.7.9)
+    W.SetTooltip(font, L["Font"], L["Font of this window, its menus, the spell suggestions and the X / Y popup. If the font cannot be loaded, the default font is used. Shared by all your characters."])
+    W.SetTooltip(size, L["Font size"], L["Text size of this window: the whole window grows or shrinks with it, so nothing overlaps. A drag applies when you release the mouse button."])
+    W.SetTooltip(reset, L["Reset to default"], L["Puts back the default font and text size."])
+    W.SetTooltip(minimap, L["Show minimap button"], L["Shows or hides the GridAuras button at the edge of the minimap. Shared by all your characters."])
+
     function panel:Refresh()
         local key, value = Schema.ReadOptionsFont(Global())
         font:SetValue(key)

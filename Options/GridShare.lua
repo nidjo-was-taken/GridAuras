@@ -61,6 +61,8 @@ function GridShare.Create(parent, onImported)
     importButton:SetPoint("TOPLEFT", area, "BOTTOMLEFT", 0, -8)
     status:SetPoint("LEFT", importButton, "RIGHT", 10, 0)
     status:SetPoint("RIGHT", panel, "RIGHT", -12, 0)
+    -- Help tooltip (v0.7.9); the field's tooltip is set per mode below.
+    W.SetTooltip(importButton, L["Import grid"], L["Adds the pasted grid to the active profile as a new grid; your other grids are not changed. Allowed in combat: a new buff or debuff grid is built when combat ends."])
 
     local mode
     area.onChange = function()
@@ -87,6 +89,7 @@ function GridShare.Create(parent, onImported)
         area:SelectAll()
         importButton:Hide()
         SetStatus("", false)
+        W.SetTooltip(area, L["Export grid"], L["String of this grid, read-only. Copy it with Ctrl+C."])
         panel:Show()
     end
 
@@ -98,6 +101,7 @@ function GridShare.Create(parent, onImported)
         area:SetText("")
         importButton:Show()
         SetStatus("", false)
+        W.SetTooltip(area, L["Import grid"], L["Paste a grid string here (Ctrl+V)."])
         panel:Show()
     end
 

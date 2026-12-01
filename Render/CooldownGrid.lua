@@ -287,6 +287,9 @@ function Instance:ConfigureButton(button, entry)
     SetBindingEnabled(button, false)
     button.hasDuration = false
     button.cooldown:Clear()
+    -- v0.7.9: a reused button starts with the bling and no GCD mark.
+    pcall(button.cooldown.SetDrawBling, button.cooldown, true)
+    button.gcdShown = false
 
     local maxCharges = 0
     if button.itemID then
@@ -347,8 +350,8 @@ end
 function Instance:UpdateButton(button)
     local entry = button.entry
     local id = button.queryID
-    local onCooldown, charging = false, false
-    local duration
+    local onCooldown, charging, onGCD = false, false, false
+    local duration, gcd
 
     if button.itemID then
         onCooldown, duration = self:ReadItem(button)
@@ -356,6 +359,9 @@ function Instance:UpdateButton(button)
         local ok, info = pcall(C_Spell.GetSpellCooldown, id)
         if ok and info then
             onCooldown = IsTrue(info.isActive) and not IsTrue(info.isOnGCD)
+            -- v0.7.9 "Show GCD swipes": true only with readable booleans
+            -- (never for items, which do not read `info`).
+            onGCD = self.grid.gcdSwipe == true and IsTrue(info.isActive) and IsTrue(info.isOnGCD)
         end
         if button.hasCharges then
             local okCharges, chargeInfo = pcall(C_Spell.GetSpellCharges, id)
@@ -384,13 +390,33 @@ function Instance:UpdateButton(button)
             duration = value
         end
     end
+    -- Last priority: the GCD swipe, only when nothing above gave a duration
+    -- (false = the GCD is included). It changes nothing else: no text, no
+    -- onCooldown, no dimming, no glow.
+    if not duration and onGCD then
+        local ok, value = pcall(C_Spell.GetSpellCooldownDuration, id, false)
+        if ok and value then
+            duration, gcd = value, true
+        end
+    end
 
     if duration then
-        pcall(button.cooldown.SetCooldownFromDurationObject, button.cooldown, duration, true)
-        if button.binding then
-            pcall(button.binding.SetDuration, button.binding, duration)
+        -- No bling on the GCD swipe; set back on the next real cooldown
+        -- (not on Clear, so the GCD does not bling when it ends).
+        gcd = gcd == true
+        if button.gcdShown ~= gcd then
+            button.gcdShown = gcd
+            pcall(button.cooldown.SetDrawBling, button.cooldown, not gcd)
         end
-        SetBindingEnabled(button, entry.texts.time.show ~= false)
+        pcall(button.cooldown.SetCooldownFromDurationObject, button.cooldown, duration, true)
+        if gcd then
+            SetBindingEnabled(button, false)
+        else
+            if button.binding then
+                pcall(button.binding.SetDuration, button.binding, duration)
+            end
+            SetBindingEnabled(button, entry.texts.time.show ~= false)
+        end
         button.hasDuration = true
     elseif button.hasDuration then
         -- Clear only once: Clear() may fire OnCooldownDone, which requests

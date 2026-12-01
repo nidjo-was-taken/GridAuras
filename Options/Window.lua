@@ -112,6 +112,11 @@ local function RefreshNotice()
     end
     local unlocked = ns.Holder.unlocked
     unlockButton:SetText(unlocked and L["Lock grids"] or L["Unlock grids"])
+    if unlocked then
+        W.SetTooltip(unlockButton, L["Lock grids"], L["Locks the grids in place; each grid follows its Visibility setting again. Combat also locks them."])
+    else
+        W.SetTooltip(unlockButton, L["Unlock grids"], L["Shows every enabled grid, whatever its visibility: drag it with the left mouse button, or right-click it to type its position. Not available in combat."])
+    end
     unlockButton:SetActive(unlocked)
 end
 
@@ -294,6 +299,16 @@ local function BuildGridsSection(L)
         sharePanel:ShowImport()
     end)
     import:SetPoint("LEFT", export, "RIGHT", 4, 0)
+
+    -- Help tooltips (v0.7.9)
+    W.SetTooltip(addBuff, L["Buffs"], L["Adds a grid of buffs on you, to the active profile, and selects it. Add its spells in the Spells tab."])
+    W.SetTooltip(addDebuff, L["Debuffs"], L["Adds a grid of your debuffs on your target, to the active profile, and selects it. Hostile targets only: debuffs on friendly targets cannot be tracked."])
+    W.SetTooltip(addCooldown, L["Cooldowns"], L["Adds a grid of the cooldowns of your spells and of items equipped or in your bags, to the active profile, and selects it."])
+    W.SetTooltip(up, L["Up"], L["Moves the selected grid one place up in the list."])
+    W.SetTooltip(down, L["Down"], L["Moves the selected grid one place down in the list."])
+    W.SetTooltip(delete, L["Delete"], L["Deletes the selected grid and its spells from the active profile. Click twice to confirm; it cannot be undone."])
+    W.SetTooltip(export, L["Export grid"], L["Shows the string of the selected grid, selected for Ctrl+C. Whoever imports it gets this grid added to their active profile."])
+    W.SetTooltip(import, L["Import grid"], L["Opens a field to paste a grid string. The grid is added to the active profile as a new grid; your other grids are not changed. Allowed in combat."])
 end
 
 local function BuildContentSection(L)
@@ -308,6 +323,8 @@ local function BuildContentSection(L)
     }, SelectTab)
     tabBar:SetPoint("TOPLEFT", 10, -6)
     tabBar:SetPoint("TOPRIGHT", -10, -6)
+    W.SetTooltip(tabBar.buttons[1], L["Spells"], L["Spells (and items, on cooldown grids) of the selected grid, with their glow, remaining time and stack count settings."])
+    W.SetTooltip(tabBar.buttons[2], L["Layout"], L["Settings of the selected grid itself: name, visibility, frame strata, directions, icon style, sizes and position."])
 
     local content = CreateFrame("Frame", nil, section)
     content:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 4, -12)
@@ -359,6 +376,8 @@ local function BuildFooter(L)
     optionsButton:SetText(L["Options"])
     profilesButton:SetText(L["Profiles"])
     unlockButton:SetText(L["Unlock grids"])
+    W.SetTooltip(optionsButton, L["Options"], L["Font and text size of this window, and the minimap button. Click again to go back to the grids."])
+    W.SetTooltip(profilesButton, L["Profiles"], L["Choose, create, copy, rename, reset, delete, export and import profiles. Click again to go back to the grids."])
 
     -- Two lines next to the buttons: rank scan status, then combat notice.
     rankStatus = W.LineLabel(frame, "", "GameFontDisableSmall")
@@ -413,6 +432,7 @@ local function Build()
     })
     scaleSlider:SetPoint("RIGHT", close, "LEFT", -10, 0)
     controls.slider = scaleSlider
+    W.SetTooltip(scaleSlider, L["Window scale"], L["Size of this window and its menus. A drag applies when you release the mouse button; the mouse wheel applies at once. Grids do not change."])
     frame.controls = controls
 
     frame:SetScript("OnHide", function()

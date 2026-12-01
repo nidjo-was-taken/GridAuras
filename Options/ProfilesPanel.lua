@@ -223,6 +223,21 @@ function ProfilesPanel.Create(parent)
     importStatus:SetPoint("TOPLEFT", importName, "BOTTOMLEFT", 0, -8)
     importStatus:SetWidth(FIELD_WIDTH)
 
+    -- Help tooltips (v0.7.9)
+    local tip = W.SetTooltip
+    tip(use, L["Use for this character"], L["Makes the profile selected in the list the active profile of this character: its grids replace the current ones at once. Not available in combat."])
+    tip(delete, L["Delete"], L["Deletes the profile selected in the list and all its grids; characters that used it go back to the Default profile. Click twice to confirm; it cannot be undone. Default cannot be deleted. Not available in combat."])
+    tip(nameBox, L["Name"], L["Name used by New, Copy and Rename."])
+    tip(create, L["New"], L["Creates a profile without grids, with the name typed above, and makes it active for this character. Not available in combat."])
+    tip(copy, L["Copy"], L["Creates a copy of the active profile, with the name typed above, and makes it active for this character. Not available in combat."])
+    tip(rename, L["Rename"], L["Gives the name typed above to the profile selected in the list. Its grids do not change. Default cannot be renamed."])
+    tip(reset, L["Reset profile"], L["Removes every grid of the active profile; the profile and its name stay. Click twice to confirm; it cannot be undone. Not available in combat."])
+    tip(exportButton, L["Export active profile"], L["Writes the string of the active profile and all its grids in the field below, selected for Ctrl+C."])
+    tip(exportArea, L["Export"], L["String of the active profile, read-only. Whoever imports it gets a new profile with these grids."])
+    tip(importArea, L["Import"], L["Paste a profile string here (Ctrl+V)."])
+    tip(importName, L["Name (optional)"], L["Name of the imported profile. Empty: the name saved in the string. A number is added when the name is taken."])
+    tip(importButton, L["Import"], L["Adds the pasted string as a new profile. No profile is replaced or changed, and the new one is not made active. Not available in combat."])
+
     ------------------------------------------------------------------
 
     function panel:Refresh()

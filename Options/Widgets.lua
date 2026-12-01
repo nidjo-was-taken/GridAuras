@@ -252,21 +252,136 @@ function W.Separator(parent)
     return line
 end
 
--- Tooltip with the full text when a font string is truncated.
+-- One tooltip per hovered region: the help set by W.SetTooltip on the widget
+-- the region belongs to (region.tipHost), and / or the full text of a
+-- truncated font string. Help: title (the element's label) in white, then
+-- the explanation in gold; a truncated text adds its full text in white.
 local function ShowTruncatedTooltip(owner, fontString, fullText)
     local truncated = false
-    if fontString.IsTruncated then
+    if fontString and fontString.IsTruncated then
         local ok, value = pcall(fontString.IsTruncated, fontString)
         truncated = ok and value == true
     end
-    if truncated and fullText and fullText ~= "" then
-        if pcall(GameTooltip.SetOwner, GameTooltip, owner, "ANCHOR_TOP") then
-            GameTooltip:SetText(fullText, 1, 1, 1, 1, true)
-            GameTooltip:Show()
+    if not (truncated and type(fullText) == "string" and fullText ~= "") then
+        fullText = nil
+    end
+    local host = owner.tipHost
+    local title, text
+    if host then
+        title, text = host.tipTitle, host.tipText
+    end
+    if not (title or text or fullText) then
+        return
+    end
+    if not pcall(GameTooltip.SetOwner, GameTooltip, owner, "ANCHOR_TOP") then
+        return
+    end
+    if title then
+        GameTooltip:SetText(title, 1, 1, 1, 1, true)
+        if fullText and fullText ~= title then
+            GameTooltip:AddLine(fullText, 1, 1, 1, true)
+        end
+    else
+        GameTooltip:SetText(fullText or text, 1, 1, 1, 1, true)
+        if not fullText then
+            text = nil
+        end
+    end
+    if text then
+        GameTooltip:AddLine(text, 1, 0.82, 0, true)
+    end
+    GameTooltip:Show()
+end
+W.ShowTruncatedTooltip = ShowTruncatedTooltip
+
+-- Regions whose own OnEnter already calls ShowTruncatedTooltip (buttons,
+-- segments, dropdown fields) refresh through these.
+local function LabelTip(region)
+    ShowTruncatedTooltip(region, region.label, region.fullText)
+end
+local function FieldTip(region)
+    ShowTruncatedTooltip(region, region.text, region.fullText)
+end
+
+local function IsTooltipOwner(region)
+    local ok, owned = pcall(GameTooltip.IsOwned, GameTooltip, region)
+    return ok and owned == true
+end
+
+local function HideOwnTooltip(region)
+    if IsTooltipOwner(region) then
+        GameTooltip:Hide()
+    end
+end
+
+local function HookedEnter(region)
+    ShowTruncatedTooltip(region, nil, nil)
+end
+
+-- The regions of a widget that react to the mouse for its help tooltip.
+local function TooltipRegions(widget)
+    if widget.slider then                -- W.Slider: frame (label, value) and bar
+        return { widget, widget.slider }
+    elseif widget.field then             -- W.Dropdown: label area and field
+        return { widget, widget.field }
+    elseif widget.box and widget.scroll then   -- W.TextArea: frame and edit box
+        return { widget, widget.box }
+    end
+    return { widget }
+end
+
+-- Help tooltip on a widget: `title` = the element's label, `text` = what it
+-- does. Can be called again at any time to change the texts. Adds to the
+-- widget's own scripts (hover colours, truncated text) without replacing
+-- them; disabled buttons keep it. For a W.Segmented, set it per segment
+-- (W.SetSegmentTooltip).
+function W.SetTooltip(widget, title, text)
+    widget.tipTitle, widget.tipText = title, text
+    local regions = TooltipRegions(widget)
+    for i = 1, #regions do
+        local region = regions[i]
+        region.tipHost = widget
+        if not region.tipHooked then
+            region.tipHooked = true
+            if region.SetMotionScriptsWhileDisabled then
+                pcall(region.SetMotionScriptsWhileDisabled, region, true)
+            end
+            if not region.tipBuiltIn then
+                -- Motion only where possible: clicks, drags and the wheel
+                -- keep going where they went before.
+                if region.SetMouseMotionEnabled then
+                    pcall(region.SetMouseMotionEnabled, region, true)
+                elseif region.EnableMouse and not region:IsMouseEnabled() then
+                    region:EnableMouse(true)
+                end
+                region:HookScript("OnEnter", HookedEnter)
+                region:HookScript("OnLeave", HideOwnTooltip)
+            end
+            region:HookScript("OnHide", HideOwnTooltip)
+            if region.SetAutoFocus then
+                -- Edit boxes: out of the way once typing starts.
+                region:HookScript("OnEditFocusGained", HideOwnTooltip)
+            end
+        end
+        -- New texts while the tooltip is shown: show them at once.
+        if IsTooltipOwner(region) then
+            if region.tipBuiltIn and region.tipRefresh then
+                region.tipRefresh(region)
+            else
+                HookedEnter(region)
+            end
         end
     end
 end
-W.ShowTruncatedTooltip = ShowTruncatedTooltip
+
+function W.SetSegmentTooltip(segmented, key, title, text)
+    for i = 1, #segmented.segments do
+        local segment = segmented.segments[i]
+        if segment.key == key then
+            W.SetTooltip(segment, title, text)
+        end
+    end
+end
 
 ------------------------------------------------------------------------------
 -- Button
@@ -354,10 +469,11 @@ function W.Button(parent, text, width, onClick, variant)
         ButtonColors(self)
     end
 
+    button.tipBuiltIn, button.tipRefresh = true, LabelTip
     button:SetScript("OnEnter", function(self)
         self.hovered = true
         ButtonColors(self)
-        ShowTruncatedTooltip(self, self.label, self.fullText)
+        LabelTip(self)
     end)
     button:SetScript("OnLeave", function(self)
         self.hovered, self.pressed = false, false
@@ -529,9 +645,8 @@ function W.Segmented(parent, segments, width, onSelect)
             divider:SetPoint("TOPLEFT")
             divider:SetPoint("BOTTOMLEFT")
         end
-        segment:SetScript("OnEnter", function(self)
-            ShowTruncatedTooltip(self, self.label, self.fullText)
-        end)
+        segment.tipBuiltIn, segment.tipRefresh = true, LabelTip
+        segment:SetScript("OnEnter", LabelTip)
         segment:SetScript("OnLeave", function() GameTooltip:Hide() end)
         segment:SetScript("OnClick", function(self)
             frame:SetActive(self.key)
@@ -889,15 +1004,17 @@ function W.Dropdown(parent, label, width, options, onChange)
     field.text = W.LineLabel(field, "", "GameFontHighlightSmall")
     field.text:SetPoint("LEFT", 8, 0)
     field.text:SetPoint("RIGHT", field.arrow, "LEFT", -6, 0)
+    field.tipBuiltIn, field.tipRefresh = true, FieldTip
     field:SetScript("OnEnter", function(self)
         SetBorderColor(self, C.accent)
-        ShowTruncatedTooltip(self, self.text, self.fullText)
+        FieldTip(self)
     end)
     field:SetScript("OnLeave", function(self)
         SetBorderColor(self, C.border)
         GameTooltip:Hide()
     end)
     field:SetScript("OnClick", function()
+        GameTooltip:Hide()      -- the list opens over the tooltip's place
         OpenPopup(frame)
     end)
     frame.field = field

@@ -856,6 +856,52 @@ function SpellsPanel.Create(parent)
     c.empty:SetPoint("TOPLEFT", 0, 0)
     c.empty:SetWidth(INNER)
 
+    ----------------------------------------------------------------------
+    -- Help tooltips (v0.7.9). The ones that depend on the grid type, the
+    -- entry or the text being edited are set by RefreshTips.
+
+    local tip = W.SetTooltip
+    tip(c.box, L["Add a spell by name or ID"], L["Type a spell ID, or part of a spell name to get suggestions; Enter or Add adds the spell. Its other ranks are matched by name."])
+    tip(c.addButton, L["Add"], L["Adds the spell of the field to this grid: the ID typed, or else the selected (or first) suggestion."])
+    tip(c.itemButton, L["Add an item equipped or in your bags"], L["Lists your usable items, equipped or in your bags, that are not in this grid yet; click one to add it. An item shows on the grid only while you have it."])
+    tip(up, L["Up"], L["Moves the selected entry one place up in this grid."])
+    tip(down, L["Down"], L["Moves the selected entry one place down in this grid."])
+    tip(remove, L["Remove"], L["Removes the selected entry and its settings from this grid. Click twice to confirm."])
+    tip(c.onlyMine, L["Only mine"], L["Counts only the copies of this buff that you cast. Off: the buff counts whoever cast it."])
+    tip(c.exactID, L["No other ranks"], L["Tracks only the ID entered and the extra IDs: the other ranks found by name are ignored."])
+    tip(c.extra, L["Extra spell IDs (comma separated)"], L["More spell IDs that count as this spell, for ranks or variants not matched by name. Always used, also with 'No other ranks'. Applied when you press Enter or leave the field."])
+    W.SetSegmentTooltip(c.textSelector, "glow", L["Glow"], L["Glow around the icon: style, colour and the conditions that turn it on."])
+    W.SetSegmentTooltip(c.textSelector, "time", L["Remaining time"], L["Look and place of the remaining time text."])
+    tip(c.swatch, L["Color"], L["Opens the game's colour picker for this text. Red, Green and Blue below change the same colour."])
+    tip(c.font, L["Font"], L["Font of this text."])
+    tip(c.size, L["Size"], L["Size of this text."])
+    tip(c.point, L["Anchor"], L["Point of the text that is placed on the point of the icon chosen in 'On the icon'."])
+    tip(c.relPoint, L["On the icon"], L["Point of the icon where the text is placed."])
+    tip(c.x, L["X offset"], L["Moves the text to the right (positive) or to the left (negative)."])
+    tip(c.y, L["Y offset"], L["Moves the text up (positive) or down (negative)."])
+    tip(c.r, L["Red"], L["Red part of the text colour."])
+    tip(c.g, L["Green"], L["Green part of the text colour."])
+    tip(c.b, L["Blue"], L["Blue part of the text colour."])
+    tip(c.a, L["Opacity"], L["Opacity of this text."])
+    tip(c.decimals, L["Show decimals at (seconds, 0 = off)"], L["Below this number of seconds, the remaining time shows tenths of a second. 0 = never."])
+    tip(c.gEnabled, L["Glow enabled"], L["Draws a glow on the icon while its conditions are met. Never while grids are unlocked."])
+    tip(c.gAlways, L["Always on"], L["The glow shows whenever the icon is shown, whatever the conditions; only the combat setting still applies."])
+    W.SetSegmentTooltip(c.gStyle, "proc", L["Blizzard proc"], L["The game's spell alert art around the icon."])
+    W.SetSegmentTooltip(c.gStyle, "pixel", L["Pixel outline"], L["A thin line in the glow colour around the icon."])
+    W.SetSegmentTooltip(c.gStyle, "halo", L["Halo"], L["A wide band in the glow colour around the icon."])
+    tip(c.gSwatch, L["Color"], L["Opens the game's colour picker for the glow."])
+    tip(c.gResetColor, L["Reset color"], L["Puts back the default glow colour (gold)."])
+    tip(c.gA, L["Opacity"], L["Opacity of the glow."])
+    W.SetSegmentTooltip(c.gCombat, "any", L["Any time"], L["The glow does not depend on combat."])
+    W.SetSegmentTooltip(c.gCombat, "combat", L["In combat"], L["The glow shows only in combat. Alone it never turns the glow on: tick 'Always on' or a condition."])
+    W.SetSegmentTooltip(c.gCombat, "nocombat", L["Out of combat"], L["The glow shows only out of combat. Alone it never turns the glow on: tick 'Always on' or a condition."])
+    tip(c.gWhenReady, L["When ready"], L["Glows while the spell or item is ready. The global cooldown does not count as a cooldown. Either this or 'Time left below' is enough."])
+    tip(c.gTime, L["Time left below"], L["Glows while the cooldown has less than this many seconds left (0 = off). A ready spell glows only with 'When ready'."])
+    tip(c.gActive, L["Aura active"], L["Glows while the aura is on."])
+    tip(c.gInactive, L["Aura inactive"], L["Glows in the empty slot while the aura is missing. Fixed entries only; never together with 'Aura active' or 'Stack threshold'."])
+    tip(c.gHostile, L["Hostile target"], L["Glows only while your target is one you can attack. With other conditions, all of them must be true."])
+    tip(c.gStacks, L["Stack threshold"], L["Glows while the aura has at least this many stacks (0 = off). Implies 'Aura active'."])
+
     local entryControls = {
         c.title, c.inactive, c.onlyMine, c.exactID, extraLabel, c.extra, c.ranks, c.textSelector,
     }
@@ -982,6 +1028,34 @@ function SpellsPanel.Create(parent)
         panel:RefreshGlowNote()
     end
 
+    -- Tooltips whose text depends on the grid type, the entry or the text.
+    local function RefreshTips()
+        if not grid then
+            return
+        end
+        local isCooldown = grid.source == "cooldown"
+        local isItem = entry ~= nil and entry.itemID ~= nil
+        if isItem then
+            tip(c.inactive, L["When the item is ready"], L["What the icon does while the item is ready: hide it (the grid closes up), keep its slot, or keep it dimmed. It always shows while on cooldown."])
+        elseif isCooldown then
+            tip(c.inactive, L["When the spell is not active"], L["What the icon does while the spell is ready: hide it (the grid closes up), keep its slot, or keep it dimmed. It always shows while on cooldown."])
+        else
+            tip(c.inactive, L["When the spell is not active"], L["What the icon does while the aura is missing: hide it (the grid closes up), keep its slot, keep it dimmed, or 'Show when missing' (the icon shows only while the aura is missing). Fixed entries come first."])
+        end
+        if isCooldown then
+            W.SetSegmentTooltip(c.textSelector, "count", L["Charges"], L["Look and place of the number on the icon: charges of spells with charges, quantity of items that are not equipped."])
+        else
+            W.SetSegmentTooltip(c.textSelector, "count", L["Stack count"], L["Look and place of the stack count, shown from 2 stacks."])
+        end
+        if textKey == "time" then
+            tip(c.show, L["Show"], L["Shows the remaining time on the icon."])
+        elseif isCooldown then
+            tip(c.show, L["Show"], L["Shows the charges or the item quantity on the icon."])
+        else
+            tip(c.show, L["Show"], L["Shows the stack count on the icon."])
+        end
+    end
+
     local function RefreshEntry()
         for i = 1, #entryControls do
             entryControls[i]:SetShown(entry ~= nil)
@@ -1102,6 +1176,7 @@ function SpellsPanel.Create(parent)
         entry = newEntry
         c.list:SetItems(grid.entries, index)
         RefreshEntry()
+        RefreshTips()
     end
 
     panel:SetScript("OnHide", function()

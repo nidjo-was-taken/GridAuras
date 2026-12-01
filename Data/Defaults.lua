@@ -97,6 +97,8 @@ function Defaults.NewGrid(uid, name, source)
         iconStyle = "flat",
         dispelBorder = false,
         compactMissing = true,   -- v0.7.1: "Show when missing" icons slide together (one line)
+        gcdSwipe = false,        -- v0.7.9: cooldown grids, swipe of the global cooldown
+        strata = "MEDIUM",       -- v0.7.9: frame strata of the holder (LOW / MEDIUM / HIGH)
         entries = {},
     }
 end

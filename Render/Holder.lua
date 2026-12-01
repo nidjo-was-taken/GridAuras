@@ -137,11 +137,17 @@ local function OnMoverMouseUp(mover, button)
     end
 end
 
+local STRATA = { LOW = true, MEDIUM = true, HIGH = true }
+
+local function StrataOf(grid)
+    return STRATA[grid.strata] and grid.strata or "MEDIUM"
+end
+
 -- Creates the holder for `grid` (a grid settings table).
 function Holder.Create(grid)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame.grid = grid
-    frame:SetFrameStrata("MEDIUM")
+    frame:SetFrameStrata(StrataOf(grid))     -- before the children are created
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
     frame:EnableMouse(false)
@@ -171,9 +177,17 @@ function Holder.Create(grid)
     return frame
 end
 
--- Position, scale and opacity from the grid settings.
+-- Position, scale, opacity and frame strata (v0.7.9) from the grid settings.
+-- Every frame of a grid descends from its holder and sets no strata of its
+-- own, so they all follow it; frame levels are only set relative to the
+-- holder. The strata is set only when it changes. Aura grids reach this from
+-- Build, which waits for the end of combat.
 function Holder.ApplySettings(frame)
     local grid = frame.grid
+    local strata = StrataOf(grid)
+    if frame:GetFrameStrata() ~= strata then
+        frame:SetFrameStrata(strata)
+    end
     frame:ClearAllPoints()
     frame:SetPoint(grid.point or "CENTER", UIParent, grid.relPoint or grid.point or "CENTER", grid.x or 0, grid.y or 0)
     frame:SetScale((type(grid.scale) == "number" and grid.scale > 0) and grid.scale or 1)

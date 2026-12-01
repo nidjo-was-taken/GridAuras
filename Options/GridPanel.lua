@@ -43,6 +43,7 @@ local WRAP_HORIZONTAL = { { "DOWN", "Down" }, { "UP", "Up" } }
 local WRAP_VERTICAL = { { "RIGHT", "Right" }, { "LEFT", "Left" } }
 local ALIGN = { { "START", "Start" }, { "CENTER", "Center" }, { "END", "End" } }
 local ICON_STYLE = { { "flat", "Flat" }, { "blizzard", "Blizzard" } }
+local STRATA = { { "LOW", "Low" }, { "MEDIUM", "Medium" }, { "HIGH", "High" } }
 
 function GridPanel.Create(parent)
     local L = ns.L
@@ -102,6 +103,12 @@ function GridPanel.Create(parent)
     end)
     controls.growth:SetPoint("TOPLEFT", controls.visibility, "BOTTOMLEFT", 0, -10)
 
+    -- v0.7.9: frame strata of the grid, under Visibility (moves Growth down).
+    controls.strata = W.Dropdown(panel, L["Frame strata"], COLUMN_WIDTH, Options(STRATA), Set("strata"))
+    controls.strata:SetPoint("TOPLEFT", controls.visibility, "BOTTOMLEFT", 0, -10)
+    controls.growth:ClearAllPoints()
+    controls.growth:SetPoint("TOPLEFT", controls.strata, "BOTTOMLEFT", 0, -10)
+
     controls.wrap = W.Dropdown(panel, L["New line direction"], COLUMN_WIDTH, Options(WRAP_HORIZONTAL), Set("wrap"))
     controls.wrap:SetPoint("TOPLEFT", controls.growth, "BOTTOMLEFT", 0, -10)
 
@@ -115,6 +122,10 @@ function GridPanel.Create(parent)
     controls.tooltipNote:SetPoint("TOPLEFT", controls.tooltips, "BOTTOMLEFT", 0, -6)
     controls.tooltipNote:SetWidth(COLUMN_WIDTH)
     controls.tooltipNote:SetTextColor(1, 0.45, 0.45)
+
+    -- v0.7.9: cooldown grids only, under "Show tooltips".
+    controls.gcdSwipe = W.Checkbox(panel, L["Show GCD swipes"], Set("gcdSwipe"))
+    controls.gcdSwipe:SetPoint("TOPLEFT", controls.tooltips, "BOTTOMLEFT", 0, -10)
 
     -- Debuff grids only; anchored in SetGrid below the tooltip line.
     controls.dispelBorder = W.Checkbox(panel, L["Colored debuff border"], function(value)
@@ -172,6 +183,31 @@ function GridPanel.Create(parent)
     positionNote:SetPoint("TOPLEFT", resetPosition, "BOTTOMLEFT", 0, -6)
     positionNote:SetWidth(COLUMN_WIDTH)
 
+    ----------------------------------------------------------------------
+    -- Help tooltips (v0.7.9)
+
+    local tip = W.SetTooltip
+    tip(controls.name, L["Name"], L["Name of the grid in the list, and above the grid while grids are unlocked. Applied when you press Enter or leave the field."])
+    tip(controls.enabled, L["Enabled"], L["Turns the grid on or off. A disabled grid is hidden and tracks nothing, even when grids are unlocked; its settings are kept."])
+    tip(controls.visibility, L["Visibility"], L["When the grid is shown: always, in combat, with a target, or in combat or with a target. Unlocked grids are always shown."])
+    tip(controls.strata, L["Frame strata"], L["Drawing layer of the grid: Low, Medium (default) or High. A grid is drawn over game frames and grids of a lower layer; the order of two grids in the same layer is not guaranteed. Buff and debuff grids change after combat."])
+    tip(controls.growth, L["Growth direction"], L["Direction in which the icons follow each other from the first icon."])
+    tip(controls.wrap, L["New line direction"], L["Where a new line starts when a line is full (see 'Icons per line')."])
+    tip(controls.align, L["Alignment"], L["Where the icons of a line that is not full sit: at the start, in the centre or at the end of the grid."])
+    tip(controls.tooltips, L["Show tooltips"], L["Shows the spell, item or aura tooltip when the mouse is over an icon. Clicks still go through the icons. No tooltip while grids are unlocked."])
+    tip(controls.gcdSwipe, L["Show GCD swipes"], L["Shows the global cooldown swipe on spells that are not on a cooldown of their own: no time text, no end flash, and no change to dimming, opacity or glows. Icons hidden when ready stay hidden; items never show it."])
+    tip(controls.dispelBorder, L["Colored debuff border"], L["The game colours the border of each debuff icon by its dispel type. Off: Flat icons keep a black border, Blizzard icons have no border."])
+    tip(controls.compactMissing, L["Compact missing icons"], L["Only on grids with one line (Icons per line = 0, or at least the number of icons). Off: every 'Show when missing' icon keeps its own slot."])
+    tip(controls.iconStyle, L["Icon style"], L["Flat: icon cropped, thin black border. Blizzard: the game's look (action button frame on cooldowns, debuff border on debuffs)."])
+    tip(controls.iconSize, L["Icon size"], L["Width and height of each icon, before the grid scale."])
+    tip(controls.spacing, L["Spacing"], L["Space between two icons of a line."])
+    tip(controls.lineSpacing, L["Line spacing"], L["Space between two lines of icons."])
+    tip(controls.perLine, L["Icons per line (0 = one line)"], L["Number of icons on a line before a new line starts. 0 puts every icon on one line."])
+    tip(controls.scale, L["Scale"], L["Size of the whole grid: icons, spacing and texts."])
+    tip(controls.alpha, L["Opacity"], L["Opacity of the whole grid, glows included."])
+    tip(controls.dimAlpha, L["Dimmed icon opacity"], L["Opacity of the icons set to 'Keep the slot, dimmed' while the spell is not active (buffs, debuffs) or ready (cooldowns)."])
+    tip(resetPosition, L["Reset position"], L["Moves the grid back to the centre of the screen."])
+
     function panel:SetGrid(newGrid)
         grid = newGrid
         local isAura = grid.source ~= "cooldown"
@@ -179,6 +215,7 @@ function GridPanel.Create(parent)
         controls.name:SetValue(grid.name)
         controls.enabled:SetValue(grid.enabled ~= false)
         controls.visibility:SetValue(grid.visibility)
+        controls.strata:SetValue(grid.strata or "MEDIUM")
         controls.growth:SetValue(grid.growth)
         local horizontal = grid.growth == "RIGHT" or grid.growth == "LEFT"
         controls.wrap:SetOptions(Options(horizontal and WRAP_HORIZONTAL or WRAP_VERTICAL))
@@ -190,6 +227,8 @@ function GridPanel.Create(parent)
         controls.tooltips:SetPoint("TOPLEFT", isAura and controls.wrap or controls.align, "BOTTOMLEFT", 0, -12)
         controls.tooltips:SetValue(grid.tooltips)
         controls.tooltipNote:SetShown(isAura and ns.AuraGrid.tooltipRefused == true)
+        controls.gcdSwipe:SetShown(not isAura)
+        controls.gcdSwipe:SetValue(grid.gcdSwipe == true)
         controls.dispelBorder:ClearAllPoints()
         controls.dispelBorder:SetPoint("TOPLEFT", controls.tooltipNote:IsShown() and controls.tooltipNote or controls.tooltips, "BOTTOMLEFT", 0, -10)
         controls.dispelBorder:SetShown(grid.source == "debuff")

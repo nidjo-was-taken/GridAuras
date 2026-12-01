@@ -111,6 +111,11 @@ local function Build()
     local apply = W.Button(popup, L["Apply"], nil, Apply, "primary")
     apply:SetPoint("RIGHT", cancel, "LEFT", -8, 0)
 
+    -- Help tooltips (v0.7.9); none on Cancel.
+    W.SetTooltip(popup.xBox, "X", L["Horizontal distance of the grid's first icon from the screen centre; negative = left. Enter applies, Tab goes to Y."])
+    W.SetTooltip(popup.yBox, "Y", L["Vertical distance of the grid's first icon from the screen centre; negative = down. Enter applies, Tab goes to X."])
+    W.SetTooltip(apply, L["Apply"], L["Moves the grid to this X / Y and closes the popup. The grid is kept on the screen."])
+
     -- Keyboard: Enter applies, Escape cancels, Tab switches field.
     local function Bind(box, other)
         box:SetScript("OnEnterPressed", Apply)

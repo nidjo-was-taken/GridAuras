@@ -85,6 +85,8 @@ Schema.POINTS = {
 }
 Schema.ALIGNS = { START = true, CENTER = true, END = true }
 Schema.ICON_STYLES = { flat = true, blizzard = true }
+-- Frame strata of a grid (v0.7.9); anything else becomes MEDIUM.
+Schema.STRATA = { LOW = true, MEDIUM = true, HIGH = true }
 Schema.FONTS = {}
 for i = 1, #Defaults.FONTS do
     Schema.FONTS[Defaults.FONTS[i].key] = true
@@ -271,6 +273,9 @@ function Schema.SanitizeGrid(grid)
         iconStyle = OneOf(grid.iconStyle, Schema.ICON_STYLES, d.iconStyle),
         dispelBorder = Boolean(grid.dispelBorder, false),
         compactMissing = Boolean(grid.compactMissing, d.compactMissing),
+        -- v0.7.9: missing field = off / MEDIUM (the v0.7.8 behaviour).
+        gcdSwipe = Boolean(grid.gcdSwipe, false),
+        strata = OneOf(grid.strata, Schema.STRATA, "MEDIUM"),
         entries = {},
     }
 
