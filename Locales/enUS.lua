@@ -423,6 +423,8 @@ local strings = {
     "Low",
     "Medium",
     "High",
+    -- v0.7.10: enable checkbox in the grid list
+    "Turns this grid on or off without selecting it. A disabled grid is hidden and tracks nothing, even when grids are unlocked; its settings are kept.",
 }
 
 for i = 1, #strings do

@@ -198,9 +198,37 @@ end
 ------------------------------------------------------------------------------
 -- Build
 
+-- v0.7.10: a checkbox per row turns its grid on or off (grid.enabled, like
+-- "Enabled" in the Layout tab). Created once per row; rows are reused while
+-- scrolling, so it acts on the grid the row shows now. A click on it does
+-- not select the grid, and the list keeps its scroll position.
+local function OnRowEnabled(box, checked)
+    local row = box.row
+    local grid = row.itemIndex and gridList.items[row.itemIndex]
+    if not grid then
+        return
+    end
+    grid.enabled = checked
+    local offset = gridList.offset
+    Window.Changed(true)
+    local maxOffset = math.max(#gridList.items - gridList.rowCount, 0)
+    gridList.offset = math.min(offset, maxOffset)
+    gridList:Refresh()
+end
+
 local function RenderGridRow(row, grid)
+    if not row.enableBox then
+        local box
+        box = W.Checkbox(row, "", function(checked) OnRowEnabled(box, checked) end)
+        box.row = row
+        box:SetPoint("LEFT", 4, 0)
+        W.SetTooltip(box, ns.L["Enabled"], ns.L["Turns this grid on or off without selecting it. A disabled grid is hidden and tracks nothing, even when grids are unlocked; its settings are kept."])
+        row.enableBox = box
+    end
+    row.enableBox:SetValue(grid.enabled ~= false)
+    -- The icon is an empty spacer that keeps the name right of the checkbox.
     row.icon:SetTexture(nil)
-    row.icon:SetWidth(1)
+    row.icon:SetWidth(20)
     row.text:SetText(grid.name)
     row.right:SetText(string.format("%s, %d", SourceLabel(grid.source), #grid.entries))
     if grid.enabled == false then
