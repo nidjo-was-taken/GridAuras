@@ -251,6 +251,24 @@ end
 
 function Instance:ConfigureButton(button, entry)
     button.entry = entry
+    button.disabled = not ns.Schema.IsEntryEnabled(entry)
+    if button.disabled then
+        -- v0.7.11: a disabled entry is as if absent: invalid, no item or
+        -- spell to read (UpdateButton then reads nothing), no glow.
+        button.itemID = nil
+        button.queryID = nil
+        button.owned = false
+        button.valid = false
+        button.hasCharges = false
+        button.showItemCount = false
+        SetBindingEnabled(button, false)
+        button.hasDuration = false
+        button.cooldown:Clear()
+        button.visible = nil
+        button.glowPlan.on = false
+        self:ConfigureGlow(button)
+        return
+    end
     if entry.itemID then
         -- Items (v0.7.5): shown only while equipped or in the bags.
         button.itemID = entry.itemID
@@ -513,13 +531,15 @@ end
 
 local scratchFamily = {}
 
--- Entries that will be shown: the spell exists and the character knows it,
--- or the item is equipped or in the bags.
+-- Entries that will be shown: enabled (v0.7.11), and the spell exists and
+-- the character knows it, or the item is equipped or in the bags.
 local function CountValidEntries(grid)
     local n = 0
     for i = 1, #grid.entries do
         local entry = grid.entries[i]
-        if entry.itemID then
+        if not ns.Schema.IsEntryEnabled(entry) then
+            -- skipped: no slot
+        elseif entry.itemID then
             if Items.IsOwned(Items.API, entry.itemID) then
                 n = n + 1
             end
@@ -596,8 +616,15 @@ function Instance:GetStatusLines()
     for i = 1, self.buttonCount do
         local button = self.buttons[i]
         local entry = button.entry
-        local name = Compat.GetSpellName(entry.spellID)
-        if entry.itemID then
+        local name = entry.spellID and Compat.GetSpellName(entry.spellID)
+        if button.disabled then
+            if entry.itemID then
+                lines[#lines + 1] = string.format(L["  %d. item %s (%d): disabled"],
+                    i, Items.GetName(entry.itemID) or "?", entry.itemID)
+            else
+                lines[#lines + 1] = string.format(L["  %d. %s (%d): disabled"], i, name or "?", entry.spellID)
+            end
+        elseif entry.itemID then
             lines[#lines + 1] = string.format(L["  %d. item %s (%d): equipped or in the bags: %s"],
                 i, Items.GetName(entry.itemID) or "?", entry.itemID, button.owned and L["yes"] or L["no"])
             if entry.glow and entry.glow.enabled then

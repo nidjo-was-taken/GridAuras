@@ -59,6 +59,7 @@ function Defaults.NewEntry(uid, spellID)
     return {
         uid = uid,
         spellID = spellID,
+        enabled = true,
         exactID = false,
         extraIDs = {},
         onlyMine = false,        -- v0.7.5 default (debuff entries are always mine)
@@ -73,6 +74,7 @@ function Defaults.NewItemEntry(uid, itemID)
     return {
         uid = uid,
         itemID = itemID,
+        enabled = true,
         inactive = "hide",
         texts = CopyTable(Defaults.TEXTS),
         glow = ns.Glow.NewDefault(),

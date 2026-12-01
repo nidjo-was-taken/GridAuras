@@ -51,14 +51,15 @@ function Schema.GlowKind(entry)
 end
 
 -- Splits `entries` into `fixed` and `compact` (arrays, reused and wiped),
--- keeping the saved order; `isShown(owner, entry)` drops entries (nil =
--- keep all). "missing" entries are fixed: they come first with the others.
+-- keeping the saved order; disabled entries (v0.7.11) are always dropped,
+-- `isShown(owner, entry)` drops more (nil = keep the others). "missing"
+-- entries are fixed: they come first with the others.
 function Schema.SplitEntries(entries, isShown, owner, fixed, compact)
     for i = #fixed, 1, -1 do fixed[i] = nil end
     for i = #compact, 1, -1 do compact[i] = nil end
     for i = 1, #entries do
         local entry = entries[i]
-        if not isShown or isShown(owner, entry) then
+        if Schema.IsEntryEnabled(entry) and (not isShown or isShown(owner, entry)) then
             if Schema.IsFixed(entry) then
                 fixed[#fixed + 1] = entry
             else
@@ -67,6 +68,11 @@ function Schema.SplitEntries(entries, isShown, owner, fixed, compact)
         end
     end
     return fixed, compact
+end
+
+-- Entry switch (v0.7.11): only an explicit false turns an entry off.
+function Schema.IsEntryEnabled(entry)
+    return entry.enabled ~= false
 end
 
 -- Valid inactive mode for a grid source ("missing" only on aura grids).
@@ -202,6 +208,7 @@ function Schema.SanitizeEntry(entry, source)
         return {
             uid = PositiveInteger(entry.uid),
             itemID = itemID,
+            enabled = Boolean(entry.enabled, true),   -- v0.7.11, missing = true
             inactive = Schema.InactiveFor(entry.inactive, source),
             glow = ns.Glow.Sanitize(entry.glow),
             texts = SanitizeTexts(entry.texts),
@@ -223,6 +230,7 @@ function Schema.SanitizeEntry(entry, source)
     return {
         uid = PositiveInteger(entry.uid),     -- fixed up by SanitizeGrid
         spellID = spellID,
+        enabled = Boolean(entry.enabled, true),   -- v0.7.11, missing = true
         -- Cooldowns are shared by every rank: never "exact ID" there (v0.7.1d).
         exactID = source ~= "cooldown" and Boolean(entry.exactID, false),
         extraIDs = extra,

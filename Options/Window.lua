@@ -222,10 +222,12 @@ local function RenderGridRow(row, grid)
         box = W.Checkbox(row, "", function(checked) OnRowEnabled(box, checked) end)
         box.row = row
         box:SetPoint("LEFT", 4, 0)
-        W.SetTooltip(box, ns.L["Enabled"], ns.L["Turns this grid on or off without selecting it. A disabled grid is hidden and tracks nothing, even when grids are unlocked; its settings are kept."])
         row.enableBox = box
     end
-    row.enableBox:SetValue(grid.enabled ~= false)
+    local enabled = grid.enabled ~= false
+    row.enableBox:SetValue(enabled)
+    -- The tooltip title names the current state (rows are reused).
+    W.SetTooltip(row.enableBox, enabled and ns.L["Enabled"] or ns.L["Disabled"], ns.L["Turns this grid on or off without selecting it. A disabled grid is hidden and tracks nothing, even when grids are unlocked; its settings are kept."])
     -- The icon is an empty spacer that keeps the name right of the checkbox.
     row.icon:SetTexture(nil)
     row.icon:SetWidth(20)

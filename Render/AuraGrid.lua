@@ -606,7 +606,9 @@ function Instance:SuppressStaleMissing(settings)
             for i = 1, #entries do
                 local entry = entries[i]
                 if entry.uid == uid then
-                    keep = entry.inactive == "missing" and entry.spellID == watch.spellID
+                    -- v0.7.11: a disabled entry is hidden at once, like a removed one.
+                    keep = entry.enabled ~= false
+                        and entry.inactive == "missing" and entry.spellID == watch.spellID
                         and entry.onlyMine == watch.onlyMine and entry.exactID == watch.exactID
                         and (type(entry.extraIDs) == "table" and #entry.extraIDs or 0) == watch.extraCount
                     break
@@ -1275,7 +1277,9 @@ function Instance:GetStatusLines()
     for i = 1, #grid.entries do
         local entry = grid.entries[i]
         local name = Compat.GetSpellName(entry.spellID)
-        if name and not self:IsEntryShown(entry) then
+        if not ns.Schema.IsEntryEnabled(entry) then
+            lines[#lines + 1] = string.format(L["  %d. %s (%d): disabled"], i, name or "?", entry.spellID)
+        elseif name and not self:IsEntryShown(entry) then
             lines[#lines + 1] = string.format(L["  %d. %s (%d): hidden, spell not known"], i, name, entry.spellID)
         elseif name then
             local family = self.families[self:KeyFor(entry)]

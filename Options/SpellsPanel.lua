@@ -482,7 +482,44 @@ function SpellsPanel.Create(parent)
 
     local listLabel = W.LineLabel(panel, L["Spells in this grid"], "GameFontNormalSmall")
     listLabel:SetPoint("TOPLEFT", c.preview, "BOTTOMLEFT", 0, -10)
+    -- v0.7.11: a checkbox per row turns the entry on or off; rows are
+    -- reused, so it acts on the row's current item. It keeps the selection,
+    -- the open segment and the scroll position.
+    local function OnEntryEnabled(box, checked)
+        local row = box.row
+        local item = row.itemIndex and c.list.items[row.itemIndex]
+        if not item then
+            return
+        end
+        item.enabled = checked
+        local offset = c.list.offset
+        Changed(true)
+        local maxOffset = math.max(#c.list.items - c.list.rowCount, 0)
+        c.list.offset = math.min(offset, maxOffset)
+        c.list:Refresh()
+    end
+
     c.list = W.List(panel, LEFT_WIDTH, 11, 24, function(row, item)
+        if not row.enableBox then
+            local box
+            box = W.Checkbox(row, "", function(checked) OnEntryEnabled(box, checked) end)
+            box.row = row
+            box:SetPoint("LEFT", 4, 0)
+            row.enableBox = box
+            -- The icon moves right of the checkbox (the name follows it).
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", box, "LEFT", 20, 0)
+        end
+        local enabled = ns.Schema.IsEntryEnabled(item)
+        row.enableBox:SetValue(enabled)
+        -- The tooltip title names the current state (rows are reused).
+        W.SetTooltip(row.enableBox, enabled and ns.L["Enabled"] or ns.L["Disabled"], ns.L["Turns this spell or item on or off without removing or selecting it. A disabled entry is not shown and takes no slot, even when grids are unlocked; its settings and its place in the list are kept. Buff and debuff grids apply it after combat."])
+        row.icon:SetDesaturated(not enabled)
+        if enabled then
+            row.text:SetTextColor(0.92, 0.92, 0.92)
+        else
+            row.text:SetTextColor(0.5, 0.5, 0.5)
+        end
         if item.itemID then
             row.icon:SetTexture(ns.Items.GetIcon(item.itemID) or 134400)
             local name = ns.Items.GetName(item.itemID) or string.format(L["Item %d"], item.itemID)

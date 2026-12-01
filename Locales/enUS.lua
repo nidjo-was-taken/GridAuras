@@ -42,6 +42,8 @@ local strings = {
     "  unit: %s, container: %s, template: %s, pending rebuild: %s",
     "  %d. %s (%d), %s, %s, ranks: %s",
     "  %d. %s (%d): hidden, spell not known",
+    "  %d. %s (%d): disabled",
+    "  %d. item %s (%d): disabled",
     "  last error: %s",
     "Rank scan in progress: spell ID %d (%s).",
     "Rank scan: %d names, %d spell IDs found, last spell ID %d, %.1f s (%s).",
@@ -82,6 +84,7 @@ local strings = {
     "Kind: %s",
     "Name",
     "Enabled",
+    "Disabled",
     "Visibility",
     "Always",
     "In combat",
@@ -425,6 +428,7 @@ local strings = {
     "High",
     -- v0.7.10: enable checkbox in the grid list
     "Turns this grid on or off without selecting it. A disabled grid is hidden and tracks nothing, even when grids are unlocked; its settings are kept.",
+    "Turns this spell or item on or off without removing or selecting it. A disabled entry is not shown and takes no slot, even when grids are unlocked; its settings and its place in the list are kept. Buff and debuff grids apply it after combat.",
 }
 
 for i = 1, #strings do
